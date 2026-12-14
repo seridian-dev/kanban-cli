@@ -5,6 +5,9 @@ AUTH   kanban login  → browser sign-in  ·  kanban login --code  → over SSH/
 LOCAL  kanban link --workspace acme --project WEB  → remember this repo  ·  kanban context
 MCP    kanban mcp --client claude|codex|chatgpt|grok  → remote MCP URL + setup (never prints a credential; ChatGPT/Grok sign in when prompted)
 AGENTS kanban agents list|create|revoke --workspace acme  (needs kanban login; create prints the credential once)
+PLAN   A refusal with error_code "plan_limit" (--json) means the workspace is on Free. Tell the person what was blocked and give
+       upgrade.upgrade_url, or "ask the workspace owner" when upgrade.can_purchase is false. Do not retry or work around it.
+       Never try to buy or upgrade yourself; the link is for the person. kanban billing --json shows plan, prices and the link.
 
 FIRST RUN  kanban login → kanban auth whoami → kanban projects list → kanban link --project KEY
 RENAME    kanban projects update WEB --name "Web app" [--description "..."]  (owners and admins; key stays WEB)
@@ -57,6 +60,7 @@ GET STARTED
   kanban hooks set-item WEB-12              set this repository's active work item
   kanban hooks doctor                       inspect hook and active-item setup
   kanban config                             show saved site, user, and default project
+  kanban billing [--workspace acme]                plan, prices and upgrade link (alias: upgrade); members are told to ask the owner
   kanban mcp [--client claude|codex|chatgpt|grok]  remote MCP URL and setup per AI client (never prints a credential)
   kanban agents list --workspace acme              agent credentials in a workspace (needs kanban login)
   kanban agents create --workspace acme --name N --client claude_code [--scopes read,write --days 30 --projects WEB,KAN]

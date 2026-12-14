@@ -143,6 +143,10 @@ const SPECS: CommandSpec[] = [
   },
   { command: "plan", summary: "Active sprint at a glance: ready, blocked, in progress, review, done, points.", args: [], flags: [projectFlag], json: true, destructive: false },
   {
+    command: "billing", summary: "Plan, prices and the upgrade link for a workspace (alias: upgrade). Read-only; only the owner gets the link.", args: [],
+    flags: [str("workspace", "Workspace slug. Defaults to the linked or default workspace.")], json: true, destructive: false,
+  },
+  {
     command: "mcp", summary: "Print the remote MCP URL and a setup for each AI client. Never reads or prints a credential.", args: [],
     flags: [str("client", "Client setup to print. Omit for every client.", false, ["claude", "codex", "chatgpt", "grok"]), str("mcp-url", "MCP URL to print: https, or http on localhost only, no query string.")],
     json: false, destructive: false,

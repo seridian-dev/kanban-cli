@@ -159,6 +159,32 @@ kanban agents revoke AGENT_ID
 
 Exit codes for `kanban agents`: `1` when you are not signed in (run `kanban login`), `2` for invalid flags, and `3` when the workspace, a `--projects` key, or the agent is not found.
 
+## Plans and limits
+
+`kanban billing` is read-only and never buys anything; purchase happens in the browser, by the workspace owner. The link is `<site origin>/w/<slug>/settings/billing`, built from the CLI's site (default `https://kanban.seridian.dev`, or the website set with `KANBAN_URL`; https or loopback http only) and the workspace slug the server returned.
+
+```json
+{ "workspace": "acme", "plan": "free", "source": "free", "trial_days_left": null, "can_purchase": true,
+  "prices": { "monthly": "$5/month", "annual": "$48/year" },
+  "upgrade_url": "https://kanban.seridian.dev/w/acme/settings/billing",
+  "limits": { "projects": 5, "members": 3, "openItemsPerProject": 1000, "connectedRepos": 1 },
+  "usage": { "projects": 2, "members": 3, "openItemsMax": 12, "connectedRepos": 0 },
+  "message_for_user": "Free plan. Upgrade to Seridian Kanban Pro ($5/month or $48/year): https://kanban.seridian.dev/w/acme/settings/billing" }
+```
+
+`source` is `free`, `trial`, `pro` or `complimentary`. `can_purchase` is true only for the workspace owner on Free or trial; otherwise `upgrade_url` is `null`. Pro and complimentary workspaces carry no prices and no link. `limits` and `usage` appear for Free only.
+
+A command refused by a plan limit exits 1. Human mode appends one line (the link for the owner, "Ask the workspace owner to upgrade" otherwise). With `--json` the error on stderr gains stable fields:
+
+```json
+{ "error": "Free includes up to 3 members.", "code": 1, "error_code": "plan_limit",
+  "limit": { "metric": "members", "limit": 3, "used": 3 },
+  "upgrade": { "can_purchase": true, "prices": { "monthly": "$5/month", "annual": "$48/year" },
+    "upgrade_url": "https://kanban.seridian.dev/w/acme/settings/billing", "message_for_user": "Blocked: Free includes up to 3 members. Upgrade to Seridian Kanban Pro ($5/month or $48/year): https://kanban.seridian.dev/w/acme/settings/billing" } }
+```
+
+`upgrade` is `null` when the plan could not be looked up or the workspace is on Pro. Successful commands never print any of this. Agents: tell the person what was blocked and relay `upgrade.message_for_user`; do not retry, work around the limit or try to purchase.
+
 ## Agent safety
 
 1. Run `kanban agent-help` for the short workflow.
