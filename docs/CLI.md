@@ -161,29 +161,33 @@ Exit codes for `kanban agents`: `1` when you are not signed in (run `kanban logi
 
 ## Plans and limits
 
-`kanban billing` is read-only and never buys anything; purchase happens in the browser, by the workspace owner. The link is `<site origin>/w/<slug>/settings/billing`, built from the CLI's site (default `https://kanban.seridian.dev`, or the website set with `KANBAN_URL`; https or loopback http only) and the workspace slug the server returned.
+`kanban billing` is read-only and never buys anything; purchase happens in the browser, by the workspace owner. The link is `<site origin>/w/<slug>/settings/billing` plus the attribution query described below, built from the CLI's site (default `https://kanban.seridian.dev`, or the website set with `KANBAN_URL`; https or loopback http only) and the workspace slug the server returned.
 
 ```json
 { "workspace": "acme", "plan": "free", "source": "free", "trial_days_left": null, "can_purchase": true,
   "prices": { "monthly": "$5/month", "annual": "$48/year" },
-  "upgrade_url": "https://kanban.seridian.dev/w/acme/settings/billing",
+  "upgrade_url": "https://kanban.seridian.dev/w/acme/settings/billing?utm_source=cli&utm_medium=billing&channel=shell",
   "limits": { "projects": 5, "members": 3, "openItemsPerProject": 1000, "connectedRepos": 1 },
   "usage": { "projects": 2, "members": 3, "openItemsMax": 12, "connectedRepos": 0 },
-  "message_for_user": "Free plan. Upgrade to Seridian Kanban Pro ($5/month or $48/year): https://kanban.seridian.dev/w/acme/settings/billing" }
+  "message_for_user": "Free plan. Upgrade to Seridian Kanban Pro ($5/month or $48/year): https://kanban.seridian.dev/w/acme/settings/billing?utm_source=cli&utm_medium=billing&channel=shell" }
 ```
 
 `source` is `free`, `trial`, `pro` or `complimentary`. `can_purchase` is true only for the workspace owner on Free or trial; otherwise `upgrade_url` is `null`. Pro and complimentary workspaces carry no prices and no link. `limits` and `usage` appear for Free only.
 
-A command refused by a plan limit exits 1. Human mode appends one line (the link for the owner, "Ask the workspace owner to upgrade" otherwise). With `--json` the error on stderr gains stable fields:
+A command refused by a plan limit still exits `1` (the CLI has no per-reason exit codes; the MCP contract also documents `plan_limit` as `1`). Human mode writes the error plus one hint line to stderr: the link for the owner, "Ask the workspace owner to upgrade" otherwise. With `--json` stderr is one object with no prose, and `code` is the string `plan_limit` (the numeric exit code moves to `exit_code`):
 
 ```json
-{ "error": "Free includes up to 3 members.", "code": 1, "error_code": "plan_limit",
-  "limit": { "metric": "members", "limit": 3, "used": 3 },
-  "upgrade": { "can_purchase": true, "prices": { "monthly": "$5/month", "annual": "$48/year" },
-    "upgrade_url": "https://kanban.seridian.dev/w/acme/settings/billing", "message_for_user": "Blocked: Free includes up to 3 members. Upgrade to Seridian Kanban Pro ($5/month or $48/year): https://kanban.seridian.dev/w/acme/settings/billing" } }
+{ "error": "Free plan limit reached: 3 members (3 in use).", "code": "plan_limit", "limit": "members", "current": 3, "max": 3,
+  "plan": "free", "retryable": false, "required_role": "owner", "can_purchase": true,
+  "upgrade_url": "https://kanban.seridian.dev/w/acme/settings/billing?utm_source=cli&utm_medium=plan_limit&utm_campaign=members&channel=shell",
+  "prices": { "monthly": "$5/month", "annual": "$48/year" },
+  "message_for_user": "Free plan limit reached: 3 members (3 in use). Upgrade to Seridian Kanban Pro ($5/month or $48/year): https://kanban.seridian.dev/w/acme/settings/billing?utm_source=cli&utm_medium=plan_limit&utm_campaign=members&channel=shell",
+  "exit_code": 1 }
 ```
 
-`upgrade` is `null` when the plan could not be looked up or the workspace is on Pro. Successful commands never print any of this. Agents: tell the person what was blocked and relay `upgrade.message_for_user`; do not retry, work around the limit or try to purchase.
+`upgrade_url` is omitted when `can_purchase` is false (admins and members): `message_for_user` then says to ask the workspace owner. If the plan could not be looked up, `plan` is `null` and the message points at `kanban billing`. Pro and complimentary workspaces get the error and no upgrade fields. The MCP `plan_limit` tool error carries the same fields, as a normal tool result with `isError: true`.
+
+Set `KANBAN_NO_UPSELL=1` to drop the hint line; the error itself stays. Links carry only `utm_source=cli`, `utm_medium` (`billing` or `plan_limit`), `utm_campaign` (the limit) and `channel` (`shell` or `mcp`). The CLI never opens a browser. Successful commands never print any of this. Agents: tell the person what was blocked and relay `message_for_user`; do not retry, work around the limit or try to purchase.
 
 ## Agent safety
 

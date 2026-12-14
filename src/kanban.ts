@@ -28,7 +28,7 @@ import { resolve } from "node:path";
 import { classifyError, compactItems, describeDryRun, dryRunPayload, flagFields, formatTable, formatTree, parseArgs, parseKey, parseProjectUpdate, pickSprint, readAll, splitList, UsageError, type Parsed, type WouldChange } from "./lib.js";
 import { findCommand, schemaDocument } from "./schema.js";
 import { planLimitFailureFor, runBilling } from "./billing.js";
-import { planLimitDataOf } from "./upgrade.js";
+import { planLimitCliOutput } from "./upgrade.js";
 import { readRetriesFromEnv, wrapClient } from "./retry.js";
 import { createHttpFetch, type HttpPolicy, TransportError } from "./http.js";
 
@@ -902,16 +902,20 @@ async function bootstrap(): Promise<void> {
     }
   }).catch(async (e) => {
     const json = process.argv.includes("--json");
-    // A plan-limit refusal gets a stable error_code, the upgrade object and one hint line (kanban billing).
-    const slug = failureContext && planLimitDataOf(e) ? await failureContext.slug().catch(() => undefined) : undefined;
+    // A plan-limit refusal keeps exit code 1 and adds stable fields and one hint line (stderr only; KANBAN_NO_UPSELL=1 drops the line).
+    const slug = failureContext ? await failureContext.slug().catch(() => undefined) : undefined;
     const failure = failureContext ? await planLimitFailureFor(failureContext.client, slug, failureContext.site, e) : null;
-    let message = failure ? planLimitDataOf(e)!.message : e instanceof CliError || e instanceof CommandError || e instanceof UsageError || e instanceof TransportError ? e.message : cleanServerError(e);
+    if (failure) {
+      console.error(planLimitCliOutput(failure, { json, quiet: process.env.KANBAN_NO_UPSELL === "1" }));
+      process.exit(1);
+    }
+    let message = e instanceof CliError || e instanceof CommandError || e instanceof UsageError || e instanceof TransportError ? e.message : cleanServerError(e);
     if (/unauthenticated|not authenticated|invalid auth token|invalid jwt/i.test(message)) {
       message += "\nSign in or refresh this device with `kanban login`, then retry.";
     }
-    const code = failure ? 1 : e instanceof CliError ? e.code : e instanceof CommandError ? e.code : e instanceof UsageError ? 2 : e instanceof TransportError ? e.exitCode : classifyError(message);
-    if (json) console.error(JSON.stringify({ error: message, code, ...failure?.fields }));
-    else console.error(`error: ${message}${failure?.hint ? `\n${failure.hint}` : ""}`);
+    const code = e instanceof CliError ? e.code : e instanceof CommandError ? e.code : e instanceof UsageError ? 2 : e instanceof TransportError ? e.exitCode : classifyError(message);
+    if (json) console.error(JSON.stringify({ error: message, code }));
+    else console.error(`error: ${message}`);
     process.exit(code);
   });
 }

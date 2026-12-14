@@ -30,8 +30,16 @@ export function siteOriginOf(raw: string | undefined): string {
   return DEFAULT_SITE_ORIGIN;
 }
 
-export function upgradeUrl(siteOrigin: string, slug: string): string {
-  return `${siteOriginOf(siteOrigin)}/w/${encodeURIComponent(slug)}/settings/billing`;
+/** Attribution for an upgrade link. Values are reduced to [a-z0-9_], so nothing identifying can ride in the query. */
+export interface Utm { medium: "billing" | "plan_limit"; campaign?: string; channel: "shell" | "mcp" }
+
+const clean = (value: string) => value.toLowerCase().replace(/[^a-z0-9_]/g, "");
+
+export function upgradeUrl(siteOrigin: string, slug: string, utm?: Utm): string {
+  const base = `${siteOriginOf(siteOrigin)}/w/${encodeURIComponent(slug)}/settings/billing`;
+  if (!utm) return base;
+  const query = [`utm_source=cli`, `utm_medium=${clean(utm.medium)}`, ...(utm.campaign ? [`utm_campaign=${clean(utm.campaign)}`] : []), `channel=${clean(utm.channel)}`];
+  return `${base}?${query.join("&")}`;
 }
 
 export interface BillingLimits { projects: number; members: number; openItemsPerProject: number; connectedRepos: number }
@@ -43,6 +51,7 @@ export interface BillingInput {
   trialDaysLeft?: number | null;
   isOwner: boolean;
   siteOrigin?: string;
+  utm?: Utm;
   limits?: BillingLimits;
   usage?: BillingUsage;
 }
@@ -66,7 +75,7 @@ export function billingInfo(input: BillingInput): BillingInfo {
   const { workspace, source, isOwner } = input;
   const upsell = source === "free" || source === "trial";
   const canPurchase = upsell && isOwner;
-  const url = canPurchase ? upgradeUrl(input.siteOrigin ?? DEFAULT_SITE_ORIGIN, workspace) : null;
+  const url = canPurchase ? upgradeUrl(input.siteOrigin ?? DEFAULT_SITE_ORIGIN, workspace, input.utm) : null;
   const days = source === "trial" && typeof input.trialDaysLeft === "number" ? input.trialDaysLeft : null;
   let message: string;
   if (source === "free") {
@@ -119,28 +128,56 @@ export function planLimitDataOf(error: unknown): PlanLimitData | null {
   };
 }
 
-export interface UpgradeBlock { can_purchase: boolean; prices: { monthly: string; annual: string } | null; upgrade_url: string | null; message_for_user: string }
+const METRIC_LABELS: Readonly<Record<string, string>> = {
+  projects: "projects", members: "members", workspaces: "workspaces", activeItemsPerProject: "open items per project", connectedRepos: "connected repos",
+  automationRules: "automation rules", agentTokens: "agent tokens", savedViews: "saved views", privateProjects: "private projects",
+};
+
+/** Stable machine fields of a plan-limit refusal; identical in CLI --json and MCP tool errors. `upgrade_url` is omitted for non-owners. */
 export interface PlanLimitFields {
-  error_code: "plan_limit";
-  limit: { metric: string; limit: number; used: number };
-  upgrade: UpgradeBlock | null;
+  code: "plan_limit";
+  limit: string;
+  current: number;
+  max: number;
+  plan: "free" | "pro" | null;
+  retryable: false;
+  required_role: "owner";
+  can_purchase: boolean;
+  upgrade_url?: string;
+  prices: { monthly: string; annual: string } | null;
+  message_for_user: string;
 }
 
 /**
- * The machine fields and the single human hint for a plan-limit refusal. `info` is null when the plan could
- * not be looked up: the code stays stable and the hint points at `kanban billing`.
+ * The fields, the plain error message (names the limit), and the single hint line for a plan-limit refusal.
+ * `info` is null when the plan could not be looked up: the code stays stable and the hint points at `kanban billing`.
  */
-export function planLimitFailure(data: PlanLimitData, info: BillingInfo | null): { fields: PlanLimitFields; hint: string | null } {
-  const limit = { metric: data.metric, limit: data.limit, used: data.used };
-  if (!info) return { fields: { error_code: "plan_limit", limit, upgrade: null }, hint: "Run kanban billing for plan options." };
-  if (info.source === "pro" || info.source === "complimentary") return { fields: { error_code: "plan_limit", limit, upgrade: null }, hint: null };
-  const blocked = `Blocked: ${data.message}`;
-  const upgrade: UpgradeBlock = {
-    can_purchase: info.can_purchase,
-    prices: info.prices,
-    upgrade_url: info.upgrade_url,
-    message_for_user: `${blocked} ${info.message_for_user.replace(/^Free plan\. /, "")}`,
+export function planLimitFailure(data: PlanLimitData, info: BillingInfo | null): { fields: PlanLimitFields; message: string; hint: string | null } {
+  const noun = METRIC_LABELS[data.metric] ?? data.metric;
+  const message = `${info?.plan === "pro" ? "Plan" : "Free plan"} limit reached: ${data.limit} ${noun} (${data.used} in use).`;
+  const common = { code: "plan_limit" as const, limit: data.metric, current: data.used, max: data.limit, retryable: false as const, required_role: "owner" as const };
+  const upsell = info !== null && info.plan === "free";
+  const tail = !info ? "Run kanban billing for plan options."
+    : !upsell ? ""
+    : info.can_purchase ? `Upgrade to ${PRO_NAME} (${PRICE_TEXT}): ${info.upgrade_url}`
+    : `Ask the workspace owner to upgrade to ${PRO_NAME} (${PRICE_TEXT}).`;
+  const fields: PlanLimitFields = {
+    ...common,
+    plan: info?.plan ?? null,
+    can_purchase: info?.can_purchase ?? false,
+    ...(info?.can_purchase && info.upgrade_url ? { upgrade_url: info.upgrade_url } : {}),
+    prices: upsell ? { ...PRO_PRICES } : null,
+    message_for_user: tail ? `${message} ${tail}` : message,
   };
-  const hint = info.can_purchase ? `Upgrade to ${PRO_NAME}: ${info.upgrade_url}` : "Ask the workspace owner to upgrade (kanban billing).";
-  return { fields: { error_code: "plan_limit", limit, upgrade }, hint };
+  const hint = !info ? "Run kanban billing for plan options."
+    : !upsell ? null
+    : info.can_purchase ? `Upgrade to ${PRO_NAME}: ${info.upgrade_url}`
+    : "Ask the workspace owner to upgrade (kanban billing).";
+  return { fields, message, hint };
+}
+
+/** What the CLI writes to stderr for a plan-limit failure. JSON mode is one object and never any prose; the hint line is human mode only. */
+export function planLimitCliOutput(failure: { fields: PlanLimitFields; message: string; hint: string | null }, opts: { json: boolean; quiet: boolean }): string {
+  if (opts.json) return JSON.stringify({ error: failure.message, ...failure.fields, exit_code: 1 });
+  return `error: ${failure.message}${failure.hint && !opts.quiet ? `\n${failure.hint}` : ""}`;
 }

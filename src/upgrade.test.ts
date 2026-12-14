@@ -1,12 +1,12 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULT_SITE_ORIGIN, PRO_NAME, PRO_PRICES, billingInfo, billingSourceOf, formatBilling, planLimitDataOf, planLimitFailure, siteOriginOf, upgradeUrl } from "./upgrade.js";
+import { DEFAULT_SITE_ORIGIN, PRO_NAME, PRO_PRICES, billingInfo, billingSourceOf, formatBilling, planLimitCliOutput, planLimitDataOf, planLimitFailure, siteOriginOf, upgradeUrl } from "./upgrade.js";
 
 const base = { workspace: "acme", isOwner: true, siteOrigin: "https://kanban.seridian.dev" } as const;
 const URL_ = "https://kanban.seridian.dev/w/acme/settings/billing";
 const limits = { projects: 5, members: 3, openItemsPerProject: 1000, connectedRepos: 1 };
 const usage = { projects: 2, members: 3, openItemsMax: 12, connectedRepos: 0 };
-const data = { code: "PLAN_LIMIT", message: "Free includes up to 3 members.", metric: "members", limit: 3, used: 3, upgradeTo: "pro" };
+const data = { code: "PLAN_LIMIT", message: "Need more than 3 people? Go Pro.", metric: "members", limit: 3, used: 3, upgradeTo: "pro" };
 
 describe("upgrade copy and prices", () => {
   it("names the product Seridian Kanban Pro with the two Polar prices", () => {
@@ -24,6 +24,15 @@ describe("upgrade copy and prices", () => {
 describe("upgrade url", () => {
   it("is the configured site origin plus the workspace billing route, nothing else", () => {
     assert.equal(upgradeUrl("https://kanban.seridian.dev", "acme"), URL_);
+  });
+  it("attribution is exactly utm_source, utm_medium, optional utm_campaign and channel, in that order", () => {
+    assert.equal(upgradeUrl("https://kanban.seridian.dev", "acme", { medium: "billing", channel: "shell" }), `${URL_}?utm_source=cli&utm_medium=billing&channel=shell`);
+    assert.equal(upgradeUrl("https://kanban.seridian.dev", "acme", { medium: "plan_limit", campaign: "members", channel: "mcp" }), `${URL_}?utm_source=cli&utm_medium=plan_limit&utm_campaign=members&channel=mcp`);
+  });
+  it("attribution values are reduced to [a-z0-9_]; nothing else can enter the query", () => {
+    const url = new URL(upgradeUrl("https://kanban.seridian.dev", "acme", { medium: "plan_limit", campaign: "a@b.com&token=x y", channel: "shell" }));
+    assert.deepEqual([...url.searchParams.keys()], ["utm_source", "utm_medium", "utm_campaign", "channel"]);
+    assert.equal(url.searchParams.get("utm_campaign"), "abcomtokenxy");
   });
   it("encodes the slug and never carries a query, fragment or credentials", () => {
     const url = upgradeUrl("https://kanban.seridian.dev/some/path?token=abc#x", "a/b?c=d");
@@ -45,6 +54,9 @@ describe("billingInfo", () => {
       prices: { monthly: "$5/month", annual: "$48/year" }, upgrade_url: URL_, limits: null, usage: null,
       message_for_user: `Free plan. Upgrade to Seridian Kanban Pro ($5/month or $48/year): ${URL_}`,
     });
+  });
+  it("the billing command's link is attributed to the billing medium", () => {
+    assert.equal(billingInfo({ ...base, source: "free", utm: { medium: "billing", channel: "shell" } }).upgrade_url, `${URL_}?utm_source=cli&utm_medium=billing&channel=shell`);
   });
   it("free member: cannot purchase, is told to ask the owner, and gets no link", () => {
     const info = billingInfo({ ...base, isOwner: false, source: "free" });
@@ -89,41 +101,71 @@ describe("billingInfo", () => {
 });
 
 describe("plan limit failures", () => {
+  const limitUrl = `${URL_}?utm_source=cli&utm_medium=plan_limit&utm_campaign=members&channel=shell`;
+  const owner = () => billingInfo({ ...base, source: "free", utm: { medium: "plan_limit", campaign: "members", channel: "shell" } });
+  const d = () => planLimitDataOf({ data })!;
+
   it("recognises the server's structured PLAN_LIMIT and nothing else", () => {
-    assert.deepEqual(planLimitDataOf({ data }), { message: "Free includes up to 3 members.", metric: "members", limit: 3, used: 3 });
+    assert.deepEqual(planLimitDataOf({ data }), { message: "Need more than 3 people? Go Pro.", metric: "members", limit: 3, used: 3 });
     for (const other of [{ data: "Item not found" }, { data: { code: "OTHER" } }, new Error("boom"), null]) assert.equal(planLimitDataOf(other), null);
   });
-  it("owner: machine fields carry the upgrade object and the human hint is one line with the url", () => {
-    const failure = planLimitFailure(planLimitDataOf({ data })!, billingInfo({ ...base, source: "free" }));
+  it("owner: the stable fields, the limit named, an attributed link, and a one-line hint", () => {
+    const failure = planLimitFailure(d(), owner());
+    assert.equal(failure.message, "Free plan limit reached: 3 members (3 in use).");
     assert.deepEqual(failure.fields, {
-      error_code: "plan_limit",
-      limit: { metric: "members", limit: 3, used: 3 },
-      upgrade: {
-        can_purchase: true, prices: { monthly: "$5/month", annual: "$48/year" }, upgrade_url: URL_,
-        message_for_user: `Blocked: Free includes up to 3 members. Upgrade to Seridian Kanban Pro ($5/month or $48/year): ${URL_}`,
-      },
+      code: "plan_limit", limit: "members", current: 3, max: 3, plan: "free", retryable: false, required_role: "owner",
+      can_purchase: true, upgrade_url: limitUrl, prices: { monthly: "$5/month", annual: "$48/year" },
+      message_for_user: `Free plan limit reached: 3 members (3 in use). Upgrade to Seridian Kanban Pro ($5/month or $48/year): ${limitUrl}`,
     });
-    assert.equal(failure.hint, `Upgrade to Seridian Kanban Pro: ${URL_}`);
+    assert.equal(failure.hint, `Upgrade to Seridian Kanban Pro: ${limitUrl}`);
   });
-  it("member: ask the owner, no link anywhere", () => {
-    const failure = planLimitFailure(planLimitDataOf({ data })!, billingInfo({ ...base, isOwner: false, source: "free" }));
-    assert.equal(failure.fields.upgrade?.can_purchase, false);
-    assert.equal(failure.fields.upgrade?.upgrade_url, null);
-    assert.equal(failure.fields.upgrade?.message_for_user, "Blocked: Free includes up to 3 members. Ask the workspace owner to upgrade to Seridian Kanban Pro ($5/month or $48/year).");
+  it("member: no upgrade_url key at all, and the message says to ask the owner", () => {
+    const failure = planLimitFailure(d(), billingInfo({ ...base, isOwner: false, source: "free" }));
+    assert.ok(!("upgrade_url" in failure.fields));
+    assert.equal(failure.fields.can_purchase, false);
+    assert.equal(failure.fields.message_for_user, "Free plan limit reached: 3 members (3 in use). Ask the workspace owner to upgrade to Seridian Kanban Pro ($5/month or $48/year).");
     assert.equal(failure.hint, "Ask the workspace owner to upgrade (kanban billing).");
     assert.ok(!JSON.stringify(failure).includes("http"));
   });
-  it("plan unknown: still a stable code, the hint points at kanban billing", () => {
-    const failure = planLimitFailure(planLimitDataOf({ data })!, null);
-    assert.deepEqual(failure.fields, { error_code: "plan_limit", limit: { metric: "members", limit: 3, used: 3 }, upgrade: null });
+  it("plan unknown: still the stable code and limit, the hint points at kanban billing", () => {
+    const failure = planLimitFailure(d(), null);
+    assert.deepEqual(failure.fields, {
+      code: "plan_limit", limit: "members", current: 3, max: 3, plan: null, retryable: false, required_role: "owner", can_purchase: false, prices: null,
+      message_for_user: "Free plan limit reached: 3 members (3 in use). Run kanban billing for plan options.",
+    });
     assert.equal(failure.hint, "Run kanban billing for plan options.");
   });
   it("pro and complimentary workspaces get no upsell on a limit failure", () => {
     for (const source of ["pro", "complimentary"] as const) {
-      const failure = planLimitFailure(planLimitDataOf({ data })!, billingInfo({ ...base, source }));
-      assert.equal(failure.fields.error_code, "plan_limit");
-      assert.equal(failure.fields.upgrade, null);
+      const failure = planLimitFailure(d(), billingInfo({ ...base, source }));
+      assert.equal(failure.fields.plan, "pro");
+      assert.equal(failure.fields.prices, null);
+      assert.ok(!("upgrade_url" in failure.fields));
+      assert.equal(failure.fields.message_for_user, "Plan limit reached: 3 members (3 in use).");
       assert.equal(failure.hint, null);
     }
+  });
+  it("a metric without a friendly label is named as the server sent it", () => {
+    assert.equal(planLimitFailure({ message: "x", metric: "automationRules", limit: 0, used: 0 }, owner()).message, "Free plan limit reached: 0 automation rules (0 in use).");
+  });
+});
+
+describe("plan limit CLI output", () => {
+  const failure = () => planLimitFailure({ message: "x", metric: "members", limit: 3, used: 3 }, billingInfo({ ...base, source: "free", utm: { medium: "plan_limit", campaign: "members", channel: "shell" } }));
+  const limitUrl = `${URL_}?utm_source=cli&utm_medium=plan_limit&utm_campaign=members&channel=shell`;
+  it("human: the error line, then the one hint line", () => {
+    assert.equal(planLimitCliOutput(failure(), { json: false, quiet: false }), `error: Free plan limit reached: 3 members (3 in use).\nUpgrade to Seridian Kanban Pro: ${limitUrl}`);
+  });
+  it("KANBAN_NO_UPSELL removes the hint line but keeps the error", () => {
+    assert.equal(planLimitCliOutput(failure(), { json: false, quiet: true }), "error: Free plan limit reached: 3 members (3 in use).");
+  });
+  it("json: one object, no prose lines, exit_code beside the stable code, and quiet changes nothing", () => {
+    const out = planLimitCliOutput(failure(), { json: true, quiet: false });
+    assert.equal(out.split("\n").length, 1);
+    const parsed = JSON.parse(out);
+    assert.equal(parsed.code, "plan_limit");
+    assert.equal(parsed.exit_code, 1);
+    assert.equal(parsed.error, "Free plan limit reached: 3 members (3 in use).");
+    assert.equal(planLimitCliOutput(failure(), { json: true, quiet: true }), out);
   });
 });

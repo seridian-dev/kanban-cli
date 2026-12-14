@@ -29,7 +29,8 @@ function fake(row: Row) {
   };
 }
 const site = "https://kanban.seridian.dev";
-const URL_ = `${site}/w/acme/settings/billing`;
+const URL_ = `${site}/w/acme/settings/billing?utm_source=cli&utm_medium=billing&channel=shell`;
+const LIMIT_URL = `${site}/w/acme/settings/billing?utm_source=cli&utm_medium=plan_limit&utm_campaign=members&channel=shell`;
 const limitError = Object.assign(new Error("limit"), { data: { code: "PLAN_LIMIT", message: "Free includes up to 3 members.", metric: "members", limit: 3, used: 3, upgradeTo: "pro" } });
 
 describe("kanban billing", () => {
@@ -75,7 +76,7 @@ describe("kanban billing", () => {
   });
   it("the site origin is sanitised, and a direct backend host is never used as the site", async () => {
     const { client } = fake({ role: "owner", source: "free" });
-    assert.equal((await runBilling({ client, slug: "acme", site: "https://staging.example.com/x?token=abc" })).data.upgrade_url, "https://staging.example.com/w/acme/settings/billing");
+    assert.equal((await runBilling({ client, slug: "acme", site: "https://staging.example.com/x?token=abc" })).data.upgrade_url, "https://staging.example.com/w/acme/settings/billing?utm_source=cli&utm_medium=billing&channel=shell");
     assert.equal((await runBilling({ client, slug: "acme", site: "https://happy-otter-123.convex.cloud" })).data.upgrade_url, URL_);
   });
 });
@@ -87,32 +88,35 @@ describe("plan limit hint", () => {
     assert.equal(await planLimitFailureFor(client, "acme", site, new Error("boom")), null);
     assert.deepEqual(calls, []);
   });
-  it("owner on Free: structured fields and a single hint line", async () => {
+  it("owner on Free: stable fields, an attributed link, a single hint line", async () => {
     const failure = await planLimitFailureFor(fake({ role: "owner", source: "free" }).client, "acme", site, limitError);
-    assert.equal(failure?.fields.error_code, "plan_limit");
-    assert.equal(failure?.fields.upgrade?.upgrade_url, URL_);
-    assert.equal(failure?.hint, `Upgrade to Seridian Kanban Pro: ${URL_}`);
+    assert.equal(failure?.fields.code, "plan_limit");
+    assert.equal(failure?.fields.limit, "members");
+    assert.equal(failure?.fields.can_purchase, true);
+    assert.equal(failure?.fields.upgrade_url, LIMIT_URL);
+    assert.equal(failure?.hint, `Upgrade to Seridian Kanban Pro: ${LIMIT_URL}`);
   });
-  it("member on Free: ask the owner", async () => {
+  it("member on Free: ask the owner, no upgrade_url", async () => {
     const failure = await planLimitFailureFor(fake({ role: "member", source: "free" }).client, "acme", site, limitError);
     assert.equal(failure?.hint, "Ask the workspace owner to upgrade (kanban billing).");
-    assert.equal(failure?.fields.upgrade?.can_purchase, false);
+    assert.equal(failure?.fields.can_purchase, false);
+    assert.ok(failure && !("upgrade_url" in failure.fields));
   });
   it("lookup failure or unknown workspace never hides the limit: stable code, generic hint", async () => {
     const broken = { async query(): Promise<never> { throw new Error("offline"); } };
     const cases: [any, string | undefined][] = [[broken, "acme"], [fake({ role: "owner", source: "free", known: false }).client, "acme"], [fake({ role: "owner", source: "free" }).client, undefined]];
     for (const [client, slug] of cases) {
       const failure = await planLimitFailureFor(client, slug, site, limitError);
-      assert.equal(failure?.fields.error_code, "plan_limit");
-      assert.equal(failure?.fields.limit.metric, "members");
-      assert.equal(failure?.fields.upgrade, null);
+      assert.equal(failure?.fields.code, "plan_limit");
+      assert.equal(failure?.fields.limit, "members");
+      assert.equal(failure?.fields.plan, null);
       assert.equal(failure?.hint, "Run kanban billing for plan options.");
     }
   });
   it("a Pro workspace gets no upsell", async () => {
     const failure = await planLimitFailureFor(fake({ role: "owner", source: "subscription" }).client, "acme", site, limitError);
     assert.equal(failure?.hint, null);
-    assert.equal(failure?.fields.upgrade, null);
+    assert.ok(failure && !("upgrade_url" in failure.fields));
   });
 });
 
@@ -123,6 +127,7 @@ describe("help text", () => {
     assert.match(AGENT_HELP, /do not retry/i);
     assert.match(AGENT_HELP, /never (?:try to )?(?:buy|purchase)/i);
     assert.doesNotMatch(AGENT_HELP, /\p{Extended_Pictographic}/u);
+    assert.match(FULL_HELP + AGENT_HELP, /KANBAN_NO_UPSELL=1/);
   });
 });
 
