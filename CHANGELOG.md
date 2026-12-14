@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- New `kanban billing` (alias `kanban upgrade`) prints the workspace plan and, for Free or trial workspaces, the Seridian Kanban Pro prices and the billing page link. Only the owner gets the link; admins and members are told to ask the owner. `--json` returns `plan`, `source`, `trial_days_left`, `can_purchase`, `prices`, `upgrade_url`, `limits`, `usage` and `message_for_user`.
+- A command refused by a plan limit keeps exit code 1 and now names the limit and adds one hint line on stderr (`KANBAN_NO_UPSELL=1` removes the line). With `--json` the error is one object with `code: "plan_limit"`, `limit`, `current`, `max`, `plan`, `retryable`, `required_role`, `can_purchase`, `upgrade_url` (owners only), `prices`, `message_for_user` and `exit_code`. Upgrade links carry only `utm_source`, `utm_medium`, `utm_campaign` and `channel`. Successful commands and Pro workspaces are unchanged.
+
 ## 0.3.4
 
 - Maintenance release with no code changes. It refreshes the package's published maintainer contact to support@seridian.dev.

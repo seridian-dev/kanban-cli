@@ -27,6 +27,8 @@ import { buildReport } from "./feedback.js";
 import { resolve } from "node:path";
 import { classifyError, compactItems, describeDryRun, dryRunPayload, flagFields, formatTable, formatTree, parseArgs, parseKey, parseProjectUpdate, pickSprint, readAll, splitList, UsageError, type Parsed, type WouldChange } from "./lib.js";
 import { findCommand, schemaDocument } from "./schema.js";
+import { planLimitFailureFor, runBilling } from "./billing.js";
+import { planLimitCliOutput } from "./upgrade.js";
 import { readRetriesFromEnv, wrapClient } from "./retry.js";
 import { createHttpFetch, type HttpPolicy, TransportError } from "./http.js";
 
@@ -37,6 +39,9 @@ class CliError extends Error {
 }
 
 const usage = (m: string) => new CliError(m, 2);
+
+/** Set once the client exists, so a plan-limit failure can look up the workspace's plan for its one-line hint. */
+let failureContext: { client: CliConvexClient; slug: () => Promise<string | undefined>; site: string } | undefined;
 
 function cleanServerError(e: unknown): string {
   // Server rules throw ConvexError; its data is the exact message (production redacts plain Errors).
@@ -256,6 +261,7 @@ async function runMain(argv: string[], deps: CliDeps) {
     if (/Could not find public function/i.test(error instanceof Error ? error.message : String(error))) return null;
     throw error;
   });
+  failureContext = { client, slug: () => workspaceSlug(), site: localSite };
   const workspaceLocal = () => str(flags.workspace)?.toLowerCase() ?? process.env.KANBAN_WORKSPACE?.toLowerCase() ?? linkedContext(config)?.workspace ?? config.workspace;
   const workspaceSlug = async () => workspaceLocal() ?? (await getAccountDefaults())?.workspaceSlug?.toLowerCase();
   const workspaceFor = async (slug?: string) => {
@@ -408,6 +414,11 @@ async function runMain(argv: string[], deps: CliDeps) {
         return out(user, `${user.name ?? "Kanban user"} <${user.email}>`);
       }
       break;
+    }
+    case "billing":
+    case "upgrade": {
+      const result = await runBilling({ client, slug: await workspaceSlug(), site: localSite });
+      return out(result.data, result.human);
     }
     case "agents": {
       // Identity is the stored `kanban login` session (already on the client). The token is never printed.
@@ -889,8 +900,15 @@ async function bootstrap(): Promise<void> {
         if (result.updateAvailable) process.stderr.write(`Update available: ${result.current} → ${result.latest}. Run: ${updateInstallCommand()}\n`);
       } catch { /* Update checks never affect command behavior. */ }
     }
-  }).catch((e) => {
+  }).catch(async (e) => {
     const json = process.argv.includes("--json");
+    // A plan-limit refusal keeps exit code 1 and adds stable fields and one hint line (stderr only; KANBAN_NO_UPSELL=1 drops the line).
+    const slug = failureContext ? await failureContext.slug().catch(() => undefined) : undefined;
+    const failure = failureContext ? await planLimitFailureFor(failureContext.client, slug, failureContext.site, e) : null;
+    if (failure) {
+      console.error(planLimitCliOutput(failure, { json, quiet: process.env.KANBAN_NO_UPSELL === "1" }));
+      process.exit(1);
+    }
     let message = e instanceof CliError || e instanceof CommandError || e instanceof UsageError || e instanceof TransportError ? e.message : cleanServerError(e);
     if (/unauthenticated|not authenticated|invalid auth token|invalid jwt/i.test(message)) {
       message += "\nSign in or refresh this device with `kanban login`, then retry.";
