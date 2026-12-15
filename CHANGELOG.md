@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- New `kanban billing` (alias `kanban upgrade`) prints the workspace plan and, for Free or trial workspaces, the Seridian Kanban Pro prices and the billing page link. Only the owner gets the link; admins and members are told to ask the owner. `--json` returns `plan`, `source`, `trial_days_left`, `can_purchase`, `prices`, `upgrade_url`, `limits`, `usage` and `message_for_user`.
+- New `kanban upgrade [--annual|--monthly] [--json] [--no-wait]` starts a Seridian Kanban Pro checkout for the workspace owner (monthly by default) and prints the price and the Polar link; payment stays on Polar's page. In a terminal it opens the link like `kanban login` does (local display only), waits for payment and prints `Seridian Kanban Pro is active.`; `--json`, `--no-wait`, CI and pipes only print. Admins and members are told to ask the owner and nothing is created. `kanban billing` is read-only again and points owners at `kanban upgrade`; plan-limit errors add `next_action` (`kanban upgrade`, MCP tool `kanban_checkout`) for owners. Needs the matching backend release.
+- New `kanban billing` prints the workspace plan and, for Free or trial workspaces, the Seridian Kanban Pro prices and the billing page link. Only the owner gets the link; admins and members are told to ask the owner. `--json` returns `plan`, `source`, `trial_days_left`, `can_purchase`, `prices`, `upgrade_url`, `limits`, `usage` and `message_for_user`.
 - A command refused by a plan limit keeps exit code 1 and now names the limit and adds one hint line on stderr (`KANBAN_NO_UPSELL=1` removes the line). With `--json` the error is one object with `code: "plan_limit"`, `limit`, `current`, `max`, `plan`, `retryable`, `required_role`, `can_purchase`, `upgrade_url` (owners only), `prices`, `message_for_user` and `exit_code`. Upgrade links carry only `utm_source`, `utm_medium`, `utm_campaign` and `channel`. Successful commands and Pro workspaces are unchanged.
 
 ## 0.3.4

@@ -64,10 +64,15 @@ export interface BillingInfo {
   can_purchase: boolean;
   prices: { monthly: string; annual: string } | null;
   upgrade_url: string | null;
+  /** Owner who can buy: the command and the agent tool that start a checkout. Null for everyone else. */
+  next_action: { cli: string; mcp_tool: string } | null;
   limits: BillingLimits | null;
   usage: BillingUsage | null;
   message_for_user: string;
 }
+
+/** What an owner who can purchase should do next; the same wording in `kanban billing` and in plan_limit errors. */
+export const NEXT_ACTION = { cli: "kanban upgrade", mcp_tool: "kanban_checkout" } as const;
 
 const PRICE_TEXT = `${PRO_PRICES.monthly} or ${PRO_PRICES.annual}`;
 
@@ -97,6 +102,7 @@ export function billingInfo(input: BillingInput): BillingInfo {
     can_purchase: canPurchase,
     prices: upsell ? { ...PRO_PRICES } : null,
     upgrade_url: url,
+    next_action: canPurchase ? { ...NEXT_ACTION } : null,
     limits: free ? input.limits ?? null : null,
     usage: free ? input.usage ?? null : null,
     message_for_user: message,
@@ -105,6 +111,7 @@ export function billingInfo(input: BillingInput): BillingInfo {
 
 export function formatBilling(info: BillingInfo): string {
   const lines = [`Workspace ${info.workspace}`, info.message_for_user];
+  if (info.next_action) lines.push(`Run ${info.next_action.cli} to buy it here.`);
   if (info.limits && info.usage) {
     const { limits: l, usage: u } = info;
     lines.push(`Projects ${u.projects}/${l.projects}, members ${u.members}/${l.members}, repos ${u.connectedRepos}/${l.connectedRepos}, open items ${u.openItemsMax}/${l.openItemsPerProject}`);
@@ -144,6 +151,7 @@ export interface PlanLimitFields {
   required_role: "owner";
   can_purchase: boolean;
   upgrade_url?: string;
+  next_action?: { cli: string; mcp_tool: string };
   prices: { monthly: string; annual: string } | null;
   message_for_user: string;
 }
@@ -165,13 +173,13 @@ export function planLimitFailure(data: PlanLimitData, info: BillingInfo | null):
     ...common,
     plan: info?.plan ?? null,
     can_purchase: info?.can_purchase ?? false,
-    ...(info?.can_purchase && info.upgrade_url ? { upgrade_url: info.upgrade_url } : {}),
+    ...(info?.can_purchase && info.upgrade_url ? { upgrade_url: info.upgrade_url, next_action: { ...NEXT_ACTION } } : {}),
     prices: upsell ? { ...PRO_PRICES } : null,
     message_for_user: tail ? `${message} ${tail}` : message,
   };
   const hint = !info ? "Run kanban billing for plan options."
     : !upsell ? null
-    : info.can_purchase ? `Upgrade to ${PRO_NAME}: ${info.upgrade_url}`
+    : info.can_purchase ? `Upgrade to ${PRO_NAME}: ${NEXT_ACTION.cli} (or ${info.upgrade_url})`
     : "Ask the workspace owner to upgrade (kanban billing).";
   return { fields, message, hint };
 }
@@ -180,4 +188,99 @@ export function planLimitFailure(data: PlanLimitData, info: BillingInfo | null):
 export function planLimitCliOutput(failure: { fields: PlanLimitFields; message: string; hint: string | null }, opts: { json: boolean; quiet: boolean }): string {
   if (opts.json) return JSON.stringify({ error: failure.message, ...failure.fields, exit_code: 1 });
   return `error: ${failure.message}${failure.hint && !opts.quiet ? `\n${failure.hint}` : ""}`;
+}
+
+// ------------------------------------------------------------------ checkout (kanban upgrade, kanban_checkout)
+
+export const CHANNELS = ["web", "shell", "mcp"] as const;
+export type Channel = (typeof CHANNELS)[number];
+/** The plan-limit metrics: the only campaigns a checkout may carry. */
+export const CAMPAIGNS: readonly string[] = Object.keys(METRIC_LABELS);
+
+export const channelOf = (raw: unknown): Channel | null => (typeof raw === "string" && (CHANNELS as readonly string[]).includes(raw) ? (raw as Channel) : null);
+export const campaignOf = (raw: unknown): string | null => (typeof raw === "string" && CAMPAIGNS.includes(raw) ? raw : null);
+
+export interface Attribution { channel: Channel; campaign?: string }
+
+/** The only attribution keys that reach Polar's checkout metadata. Throws on anything outside the allow-list. */
+export function attributionMetadata(channel: Channel, campaign?: string): Record<string, string> {
+  if (!channelOf(channel)) throw new Error("Unknown checkout channel");
+  if (campaign !== undefined && !campaignOf(campaign)) throw new Error("Unknown checkout campaign");
+  return { attr_channel: channel, ...(campaign !== undefined ? { attr_campaign: campaign } : {}) };
+}
+
+/** Reads attr_channel / attr_campaign back from webhook metadata through the same allow-list; null without a valid channel. */
+export function attributionOf(metadata: unknown): Attribution | null {
+  if (!metadata || typeof metadata !== "object") return null;
+  const m = metadata as Record<string, unknown>;
+  const channel = channelOf(m.attr_channel);
+  if (!channel) return null;
+  const campaign = campaignOf(m.attr_campaign);
+  return campaign ? { channel, campaign } : { channel };
+}
+
+/** The checkout URL Polar returned, or null unless it is https on polar.sh (or a subdomain), with no credentials or port. */
+export function polarCheckoutUrlOf(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  try {
+    const url = new URL(raw);
+    const host = url.hostname;
+    if (url.protocol !== "https:" || url.username || url.password || url.port) return null;
+    if (host !== "polar.sh" && !host.endsWith(".polar.sh")) return null;
+    return url.href;
+  } catch { return null; }
+}
+
+export type CheckoutInterval = "monthly" | "annual";
+const UNIT = { monthly: "month", annual: "year" } as const;
+
+/** The price text for an interval; Polar's own amount wins when it gave one in USD. */
+export function checkoutPrice(interval: CheckoutInterval, polar?: { amountCents?: number; currency?: string }): string {
+  if (polar && Number.isInteger(polar.amountCents) && polar.amountCents! >= 0 && polar.currency?.toLowerCase() === "usd") {
+    const dollars = polar.amountCents! / 100;
+    return `$${Number.isInteger(dollars) ? dollars : dollars.toFixed(2)}/${UNIT[interval]}`;
+  }
+  return PRO_PRICES[interval];
+}
+
+export interface CheckoutInfo {
+  workspace: string;
+  plan: "free" | "pro";
+  interval: CheckoutInterval;
+  price: string | null;
+  checkout_url: string | null;
+  expires_at?: string;
+  can_purchase: boolean;
+  message_for_user: string;
+}
+
+export function checkoutInfo(input: {
+  workspace: string; source: BillingSource; canPurchase: boolean; interval: CheckoutInterval;
+  url?: string; expiresAt?: string; amountCents?: number; currency?: string;
+}): CheckoutInfo {
+  const { workspace, source, interval } = input;
+  const plan = source === "free" ? "free" : "pro";
+  const refuse = (message: string): CheckoutInfo => ({ workspace, plan, interval, price: null, checkout_url: null, can_purchase: false, message_for_user: message });
+  if (source === "pro") return refuse(`${PRO_NAME} is already active.`);
+  if (source === "complimentary") return refuse(`${PRO_NAME} is included for this workspace.`);
+  if (!input.canPurchase || !input.url) return refuse(`Ask the workspace owner to upgrade to ${PRO_NAME} (${PRICE_TEXT}).`);
+  const price = checkoutPrice(interval, input);
+  return {
+    workspace, plan, interval, price, checkout_url: input.url, ...(input.expiresAt ? { expires_at: input.expiresAt } : {}),
+    can_purchase: true, message_for_user: `${PRO_NAME}, ${interval}, ${price}. Pay on Polar: ${input.url}`,
+  };
+}
+
+/** The terminal text for a checkout: what is being bought, the link, and the other option. */
+export function formatCheckout(info: CheckoutInfo, opts: { hint?: boolean } = {}): string {
+  if (!info.checkout_url) return info.message_for_user;
+  const other = info.interval === "monthly" ? `Annual is ${PRO_PRICES.annual}: kanban upgrade --annual` : `Monthly is ${PRO_PRICES.monthly}: kanban upgrade --monthly`;
+  return [`${PRO_NAME}, ${info.interval}, ${info.price}.`, info.checkout_url, other, ...(opts.hint ? ["Pay on Polar, then run kanban billing to check."] : [])].join("\n");
+}
+
+/** The confirmation once the subscription is live; `interval` is the backend's month or year. */
+export function activeLine(interval: "month" | "year" | null): string {
+  if (!interval) return `${PRO_NAME} is active.`;
+  const name = interval === "month" ? "monthly" : "annual";
+  return `${PRO_NAME} is active. ${name[0].toUpperCase()}${name.slice(1)}, ${PRO_PRICES[name]}.`;
 }

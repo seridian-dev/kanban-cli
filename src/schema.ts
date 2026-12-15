@@ -143,8 +143,13 @@ const SPECS: CommandSpec[] = [
   },
   { command: "plan", summary: "Active sprint at a glance: ready, blocked, in progress, review, done, points.", args: [], flags: [projectFlag], json: true, destructive: false },
   {
-    command: "billing", summary: "Plan, prices and the upgrade link for a workspace (alias: upgrade). Read-only; only the owner gets the link.", args: [],
+    command: "billing", summary: "Plan, prices and the upgrade link for a workspace. Read-only; only the owner gets the link.", args: [],
     flags: [str("workspace", "Workspace slug. Defaults to the linked or default workspace.")], json: true, destructive: false,
+  },
+  {
+    command: "upgrade", summary: "Owner only: start a Seridian Kanban Pro checkout (monthly by default) and print the price and the Polar link.", args: [],
+    flags: [str("workspace", "Workspace slug. Defaults to the linked or default workspace."), bool("annual", "Buy yearly instead of monthly."), bool("monthly", "Buy monthly (the default)."), bool("no-wait", "Print the link and stop; do not wait for payment.")],
+    json: true, destructive: false,
   },
   {
     command: "mcp", summary: "Print the remote MCP URL and a setup for each AI client. Never reads or prints a credential.", args: [],
