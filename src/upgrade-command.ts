@@ -1,10 +1,10 @@
 /**
- * `kanban upgrade`: one command to start paying. An owner of a Free or trial workspace gets a Polar checkout link and
- * its price; payment happens on Polar's hosted page, so no card detail ever enters the terminal or an agent's context.
+ * `kanban upgrade`: one command to start paying. An owner of a Free or trial workspace gets a Stripe checkout link and
+ * its price; payment happens on Stripe's hosted page, so no card detail ever enters the terminal or an agent's context.
  * Everyone else is told to ask the owner. In a terminal it also waits for the subscription (read only polling).
  */
 import { api } from "./api.js";
-import { activeLine, checkoutInfo, formatCheckout, polarCheckoutUrlOf, type CheckoutInfo, type CheckoutInterval } from "./upgrade.js";
+import { activeLine, checkoutInfo, formatCheckout, stripeCheckoutUrlOf, type CheckoutInfo, type CheckoutInterval } from "./upgrade.js";
 import { CommandError } from "./agents.js";
 import { loadBilling, type BillingClient } from "./billing.js";
 import { UsageError } from "./lib.js";
@@ -91,7 +91,7 @@ export async function runUpgrade(input: {
   // The server re-checks that the caller owns the workspace, applies the rate limit and validates the link.
   const started = (await input.client.action(api.billing.createCheckout, { organizationId, interval: interval === "annual" ? "year" : "month", channel: "shell" })) as
     { url?: unknown; expiresAt?: string; amountCents?: number; currency?: string } | null;
-  const url = polarCheckoutUrlOf(started?.url);
+  const url = stripeCheckoutUrlOf(started?.url);
   if (!url) throw new CommandError("The checkout link was not valid, so it was not shown. Try again.", 1);
   const data = checkoutInfo({ workspace: info.workspace, source: info.source, canPurchase: true, interval, url, expiresAt: started?.expiresAt, amountCents: started?.amountCents, currency: started?.currency });
   const live = input.json ? undefined : input.interactive;

@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { CAMPAIGNS, CHANNELS, DEFAULT_SITE_ORIGIN, NEXT_ACTION, PRO_NAME, PRO_PRICES, activeLine, attributionMetadata, attributionOf, billingInfo, campaignOf, channelOf, checkoutInfo, checkoutPrice, formatCheckout, polarCheckoutUrlOf, billingSourceOf, formatBilling, planLimitCliOutput, planLimitDataOf, planLimitFailure, siteOriginOf, upgradeUrl } from "./upgrade.js";
+import { CAMPAIGNS, CHANNELS, DEFAULT_SITE_ORIGIN, NEXT_ACTION, PRO_NAME, PRO_PRICES, activeLine, attributionMetadata, attributionOf, billingInfo, campaignOf, channelOf, checkoutInfo, stripePortalUrlOf, checkoutPrice, formatCheckout, stripeCheckoutUrlOf, billingSourceOf, formatBilling, planLimitCliOutput, planLimitDataOf, planLimitFailure, siteOriginOf, upgradeUrl } from "./upgrade.js";
 
 const base = { workspace: "acme", isOwner: true, siteOrigin: "https://kanban.seridian.dev" } as const;
 const URL_ = "https://kanban.seridian.dev/w/acme/settings/billing";
@@ -9,7 +9,7 @@ const usage = { projects: 2, members: 3, openItemsMax: 12, connectedRepos: 0 };
 const data = { code: "PLAN_LIMIT", message: "Need more than 3 people? Go Pro.", metric: "members", limit: 3, used: 3, upgradeTo: "pro" };
 
 describe("upgrade copy and prices", () => {
-  it("names the product Seridian Kanban Pro with the two Polar prices", () => {
+  it("names the product Seridian Kanban Pro with the two Pro prices", () => {
     assert.equal(PRO_NAME, "Seridian Kanban Pro");
     assert.deepEqual(PRO_PRICES, { monthly: "$5/month", annual: "$48/year" });
   });
@@ -211,32 +211,42 @@ describe("attribution allow-list", () => {
   });
 });
 
-describe("polar checkout url validation", () => {
-  it("accepts https on polar.sh and its subdomains only", () => {
-    for (const ok of ["https://buy.polar.sh/polar_c_abc", "https://sandbox.polar.sh/checkout/x?y=1", "https://polar.sh/checkout/x"]) assert.equal(polarCheckoutUrlOf(ok), ok);
+describe("stripe checkout url validation", () => {
+  it("accepts https on checkout.stripe.com only", () => {
+    for (const ok of ["https://checkout.stripe.com/c/pay/cs_test_abc#fidkdWxOYHwn", "https://checkout.stripe.com/c/pay/cs_live_abc?x=1"]) assert.equal(stripeCheckoutUrlOf(ok), ok);
   });
-  it("fails closed on anything else", () => {
-    for (const bad of ["http://buy.polar.sh/x", "https://polar.sh.evil.example/x", "https://evilpolar.sh/x", "https://buy.polar.sh@evil.example/x", "https://user:pw@buy.polar.sh/x", "javascript:alert(1)", "//buy.polar.sh/x", "buy.polar.sh/x", "", "not a url", "https://polar.test/checkout/sandbox", undefined, null, 5, "https://buy.polar.sh:8443/x"]) {
-      assert.equal(polarCheckoutUrlOf(bad), null, String(bad));
-    }
+
+  it("fails closed on anything else, including the old Polar hosts", () => {
+    for (const bad of [
+      "http://checkout.stripe.com/x", "https://stripe.com/x", "https://billing.stripe.com/p/session/x", "https://a.checkout.stripe.com/x", "https://checkout.stripe.com.evil.example/x",
+      "https://evilcheckout.stripe.com/x", "https://checkout.stripe.com@evil.example/x", "https://user:pw@checkout.stripe.com/x", "https://checkout.stripe.com:8443/x",
+      "javascript:alert(1)", "//checkout.stripe.com/x", "checkout.stripe.com/x", "", "not a url", undefined, null, 5, "https://buy.polar.sh/polar_c_abc", "https://polar.sh/checkout/x",
+    ]) assert.equal(stripeCheckoutUrlOf(bad), null, String(bad));
+  });
+});
+
+describe("stripe billing portal url validation", () => {
+  it("accepts https on billing.stripe.com only", () => {
+    assert.equal(stripePortalUrlOf("https://billing.stripe.com/p/session/test_abc"), "https://billing.stripe.com/p/session/test_abc");
+    for (const bad of ["http://billing.stripe.com/x", "https://checkout.stripe.com/x", "https://billing.stripe.com.evil.example/x", "https://billing.stripe.com:444/x", "", undefined, 5, "https://polar.sh/portal"]) assert.equal(stripePortalUrlOf(bad), null, String(bad));
   });
 });
 
 describe("checkout copy", () => {
   const owner = { workspace: "acme", source: "free" as const, canPurchase: true };
-  it("prices come from the constants; Polar's amount wins in USD only", () => {
+  it("prices come from the constants; Stripe's amount wins in USD only", () => {
     assert.equal(checkoutPrice("monthly"), PRO_PRICES.monthly);
     assert.equal(checkoutPrice("annual", { amountCents: 4800, currency: "usd" }), "$48/year");
     assert.equal(checkoutPrice("monthly", { amountCents: 450, currency: "usd" }), "$4.50/month");
     assert.equal(checkoutPrice("monthly", { amountCents: 500, currency: "eur" }), PRO_PRICES.monthly);
   });
   it("owner json has the documented keys, with expiry only when given", () => {
-    const info = checkoutInfo({ ...owner, interval: "annual", url: "https://buy.polar.sh/polar_c_abc", expiresAt: "2026-12-16T10:00:00.000Z" });
+    const info = checkoutInfo({ ...owner, interval: "annual", url: "https://checkout.stripe.com/c/pay/cs_test_abc", expiresAt: "2026-12-16T10:00:00.000Z" });
     assert.deepEqual(info, {
-      workspace: "acme", plan: "free", interval: "annual", price: "$48/year", checkout_url: "https://buy.polar.sh/polar_c_abc", expires_at: "2026-12-16T10:00:00.000Z",
-      can_purchase: true, message_for_user: "Seridian Kanban Pro, annual, $48/year. Pay on Polar: https://buy.polar.sh/polar_c_abc",
+      workspace: "acme", plan: "free", interval: "annual", price: "$48/year", checkout_url: "https://checkout.stripe.com/c/pay/cs_test_abc", expires_at: "2026-12-16T10:00:00.000Z",
+      can_purchase: true, message_for_user: "Seridian Kanban Pro, annual, $48/year. Pay on Stripe: https://checkout.stripe.com/c/pay/cs_test_abc",
     });
-    assert.ok(!("expires_at" in checkoutInfo({ ...owner, interval: "monthly", url: "https://buy.polar.sh/x" })));
+    assert.ok(!("expires_at" in checkoutInfo({ ...owner, interval: "monthly", url: "https://checkout.stripe.com/x" })));
   });
   it("non-owner gets no url; Pro and complimentary say so", () => {
     assert.deepEqual(checkoutInfo({ workspace: "acme", source: "free", canPurchase: false, interval: "monthly" }), { workspace: "acme", plan: "free", interval: "monthly", price: null, checkout_url: null, can_purchase: false, message_for_user: `Ask the workspace owner to upgrade to ${PRO_NAME} (${PRO_PRICES.monthly} or ${PRO_PRICES.annual}).` });
@@ -244,10 +254,10 @@ describe("checkout copy", () => {
     assert.equal(checkoutInfo({ workspace: "acme", source: "complimentary", canPurchase: false, interval: "monthly" }).message_for_user, "Seridian Kanban Pro is included for this workspace.");
   });
   it("human text is short, names the other option, and has no emoji", () => {
-    const info = checkoutInfo({ ...owner, interval: "monthly", url: "https://buy.polar.sh/polar_c_abc" });
-    assert.equal(formatCheckout(info), "Seridian Kanban Pro, monthly, $5/month.\nhttps://buy.polar.sh/polar_c_abc\nAnnual is $48/year: kanban upgrade --annual");
-    assert.equal(formatCheckout(info, { hint: true }).split("\n").at(-1), "Pay on Polar, then run kanban billing to check.");
-    assert.equal(formatCheckout(checkoutInfo({ ...owner, interval: "annual", url: "https://buy.polar.sh/polar_c_abc" })).split("\n").at(-1), "Monthly is $5/month: kanban upgrade --monthly");
+    const info = checkoutInfo({ ...owner, interval: "monthly", url: "https://checkout.stripe.com/c/pay/cs_test_abc" });
+    assert.equal(formatCheckout(info), "Seridian Kanban Pro, monthly, $5/month.\nhttps://checkout.stripe.com/c/pay/cs_test_abc\nAnnual is $48/year: kanban upgrade --annual");
+    assert.equal(formatCheckout(info, { hint: true }).split("\n").at(-1), "Pay on Stripe, then run kanban billing to check.");
+    assert.equal(formatCheckout(checkoutInfo({ ...owner, interval: "annual", url: "https://checkout.stripe.com/c/pay/cs_test_abc" })).split("\n").at(-1), "Monthly is $5/month: kanban upgrade --monthly");
     assert.doesNotMatch(formatCheckout(info), /\p{Extended_Pictographic}/u);
   });
   it("the confirmation says what was bought", () => {

@@ -147,7 +147,7 @@ const SPECS: CommandSpec[] = [
     flags: [str("workspace", "Workspace slug. Defaults to the linked or default workspace.")], json: true, destructive: false,
   },
   {
-    command: "upgrade", summary: "Owner only: start a Seridian Kanban Pro checkout (monthly by default) and print the price and the Polar link.", args: [],
+    command: "upgrade", summary: "Owner only: start a Seridian Kanban Pro checkout (monthly by default) and print the price and the Stripe link.", args: [],
     flags: [str("workspace", "Workspace slug. Defaults to the linked or default workspace."), bool("annual", "Buy yearly instead of monthly."), bool("monthly", "Buy monthly (the default)."), bool("no-wait", "Print the link and stop; do not wait for payment.")],
     json: true, destructive: false,
   },

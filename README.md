@@ -72,7 +72,7 @@ small, and leave a progress comment. Do not mark work done unless it is complete
 
 To connect an AI client to Kanban over MCP, run `kanban mcp --client claude` (or `codex`, `chatgpt`, `grok`); it prints the URL and the setup. Create the credential that the client needs with `kanban agents create`, after `kanban login`. See [Remote MCP and agent credentials](docs/CLI.md#remote-mcp-and-agent-credentials).
 
-To see your workspace plan, run `kanban billing`. To buy Seridian Kanban Pro as the workspace owner, run `kanban upgrade` (add `--annual` for yearly): it prints the price and the Polar checkout link and waits for payment. A command refused by a plan limit points to it with one line on stderr; set `KANBAN_NO_UPSELL=1` to remove that line. See [Plans and limits](docs/CLI.md#plans-and-limits).
+To see your workspace plan, run `kanban billing`. To buy Seridian Kanban Pro as the workspace owner, run `kanban upgrade` (add `--annual` for yearly): it prints the price and the Stripe checkout link and waits for payment. A command refused by a plan limit points to it with one line on stderr; set `KANBAN_NO_UPSELL=1` to remove that line. See [Plans and limits](docs/CLI.md#plans-and-limits).
 
 All commands are listed in the [CLI guide](docs/CLI.md). The source repository is [seridian-dev/kanban-cli](https://github.com/seridian-dev/kanban-cli).
 

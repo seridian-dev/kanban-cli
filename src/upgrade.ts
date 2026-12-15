@@ -9,13 +9,13 @@
  */
 
 export const PRO_NAME = "Seridian Kanban Pro";
-/** Polar prices for the two Pro products. Keep equal to FOUNDING_BETA.priceCents (guarded by a test) until the founding offer ends. */
+/** Stripe prices for the two Pro products. Keep equal to FOUNDING_BETA.priceCents (guarded by a test) until the founding offer ends. */
 export const PRO_PRICES = { monthly: "$5/month", annual: "$48/year" } as const;
 export const DEFAULT_SITE_ORIGIN = "https://kanban.seridian.dev";
 
 export type BillingSource = "free" | "trial" | "pro" | "complimentary";
 
-/** The backend's `source` ("subscription" when a paid Polar subscription is active) as the stable CLI value. */
+/** The backend's `source` ("subscription" when a paid subscription is active) as the stable CLI value. */
 export function billingSourceOf(source: "free" | "trial" | "subscription" | "complimentary"): BillingSource {
   return source === "subscription" ? "pro" : source;
 }
@@ -202,7 +202,7 @@ export const campaignOf = (raw: unknown): string | null => (typeof raw === "stri
 
 export interface Attribution { channel: Channel; campaign?: string }
 
-/** The only attribution keys that reach Polar's checkout metadata. Throws on anything outside the allow-list. */
+/** The only attribution keys that reach Stripe's checkout metadata. Throws on anything outside the allow-list. */
 export function attributionMetadata(channel: Channel, campaign?: string): Record<string, string> {
   if (!channelOf(channel)) throw new Error("Unknown checkout channel");
   if (campaign !== undefined && !campaignOf(campaign)) throw new Error("Unknown checkout campaign");
@@ -219,25 +219,29 @@ export function attributionOf(metadata: unknown): Attribution | null {
   return campaign ? { channel, campaign } : { channel };
 }
 
-/** The checkout URL Polar returned, or null unless it is https on polar.sh (or a subdomain), with no credentials or port. */
-export function polarCheckoutUrlOf(raw: unknown): string | null {
+/** https on exactly `host`, with no credentials or port; otherwise null. Provider links are the only URLs that leave the backend. */
+function httpsUrlOnHost(raw: unknown, host: string): string | null {
   if (typeof raw !== "string") return null;
   try {
     const url = new URL(raw);
-    const host = url.hostname;
-    if (url.protocol !== "https:" || url.username || url.password || url.port) return null;
-    if (host !== "polar.sh" && !host.endsWith(".polar.sh")) return null;
+    if (url.protocol !== "https:" || url.username || url.password || url.port || url.hostname !== host) return null;
     return url.href;
   } catch { return null; }
 }
 
+/** The checkout URL Stripe returned, or null unless it is https on checkout.stripe.com. */
+export const stripeCheckoutUrlOf = (raw: unknown): string | null => httpsUrlOnHost(raw, "checkout.stripe.com");
+
+/** The billing portal URL Stripe returned, or null unless it is https on billing.stripe.com. */
+export const stripePortalUrlOf = (raw: unknown): string | null => httpsUrlOnHost(raw, "billing.stripe.com");
+
 export type CheckoutInterval = "monthly" | "annual";
 const UNIT = { monthly: "month", annual: "year" } as const;
 
-/** The price text for an interval; Polar's own amount wins when it gave one in USD. */
-export function checkoutPrice(interval: CheckoutInterval, polar?: { amountCents?: number; currency?: string }): string {
-  if (polar && Number.isInteger(polar.amountCents) && polar.amountCents! >= 0 && polar.currency?.toLowerCase() === "usd") {
-    const dollars = polar.amountCents! / 100;
+/** The price text for an interval; Stripe's own amount wins when it gave one in USD. */
+export function checkoutPrice(interval: CheckoutInterval, provider?: { amountCents?: number; currency?: string }): string {
+  if (provider && Number.isInteger(provider.amountCents) && provider.amountCents! >= 0 && provider.currency?.toLowerCase() === "usd") {
+    const dollars = provider.amountCents! / 100;
     return `$${Number.isInteger(dollars) ? dollars : dollars.toFixed(2)}/${UNIT[interval]}`;
   }
   return PRO_PRICES[interval];
@@ -267,7 +271,7 @@ export function checkoutInfo(input: {
   const price = checkoutPrice(interval, input);
   return {
     workspace, plan, interval, price, checkout_url: input.url, ...(input.expiresAt ? { expires_at: input.expiresAt } : {}),
-    can_purchase: true, message_for_user: `${PRO_NAME}, ${interval}, ${price}. Pay on Polar: ${input.url}`,
+    can_purchase: true, message_for_user: `${PRO_NAME}, ${interval}, ${price}. Pay on Stripe: ${input.url}`,
   };
 }
 
@@ -275,7 +279,7 @@ export function checkoutInfo(input: {
 export function formatCheckout(info: CheckoutInfo, opts: { hint?: boolean } = {}): string {
   if (!info.checkout_url) return info.message_for_user;
   const other = info.interval === "monthly" ? `Annual is ${PRO_PRICES.annual}: kanban upgrade --annual` : `Monthly is ${PRO_PRICES.monthly}: kanban upgrade --monthly`;
-  return [`${PRO_NAME}, ${info.interval}, ${info.price}.`, info.checkout_url, other, ...(opts.hint ? ["Pay on Polar, then run kanban billing to check."] : [])].join("\n");
+  return [`${PRO_NAME}, ${info.interval}, ${info.price}.`, info.checkout_url, other, ...(opts.hint ? ["Pay on Stripe, then run kanban billing to check."] : [])].join("\n");
 }
 
 /** The confirmation once the subscription is live; `interval` is the backend's month or year. */
