@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { after, before, describe, it, mock } from "node:test";
 import assert from "node:assert/strict";
 import { getFunctionName } from "convex/server";
-import { POLL_MS, WAIT_TIMEOUT_MS, intervalFromFlags, isInteractive, runUpgrade, waitForPayment, type Interactive } from "./upgrade-command.js";
+import { POLL_MS, WAIT_TIMEOUT_MS, intervalFromFlags, isInteractive, openableUrl, runUpgrade, waitForPayment, type Interactive } from "./upgrade-command.js";
 import { parseArgs } from "./lib.js";
 import { main } from "./kanban.js";
 import type { CliConvexClient } from "./client.js";
@@ -153,6 +153,21 @@ describe("kanban upgrade: interactive", () => {
     assert.equal(result.human, "Seridian Kanban Pro is active. Annual, $48/year.");
     assert.equal(f.actions().length, 1);
     assert.ok(f.calls.slice(f.calls.findIndex((c) => c.kind === "action") + 1).every((c) => c.name === "billing:getWorkspaceBilling"));
+  });
+  it("a link with shell metacharacters is printed but never handed to the opener", async () => {
+    for (const url of ["https://buy.polar.sh/x?a=1&b=2", "https://buy.polar.sh/x^y", "https://buy.polar.sh/x|y", "https://buy.polar.sh/x%zz", "https://buy.polar.sh/x%"]) {
+      const i = interactive({ outcome: "timeout" });
+      await runUpgrade({ ...base, client: fake({ role: "owner", source: "free", checkout: { url } }).client, interactive: i.impl });
+      assert.deepEqual(i.opened, [], url);
+      assert.match(i.lines.join("\n"), /polar\.sh/);
+    }
+    const ok = interactive({ outcome: "timeout" });
+    await runUpgrade({ ...base, client: fake({ role: "owner", source: "free", checkout: { url: "https://buy.polar.sh/polar_c_a%2Fb-1" } }).client, interactive: ok.impl });
+    assert.equal(ok.opened.length, 1);
+  });
+  it("openableUrl is a conservative allow-list", () => {
+    assert.equal(openableUrl("https://buy.polar.sh/polar_c_abc-1?x=1"), true);
+    for (const bad of ["https://a.polar.sh/x&y", "https://a.polar.sh/x^", "https://a.polar.sh/x|", "https://a.polar.sh/<", "https://a.polar.sh/\"", "https://a.polar.sh/x%zz", "https://a.polar.sh/x y", "https://a.polar.sh/x\n", "https://a.polar.sh/x`", "https://a.polar.sh/x\\y", "http://a.polar.sh/x"]) assert.equal(openableUrl(bad), false, JSON.stringify(bad));
   });
   it("without an open helper the link is only printed; an open that throws never fails the command", async () => {
     const quiet = await runUpgrade({ ...base, client: fake({ role: "owner", source: "free", polls: [{ source: "subscription", interval: "month" }] }).client, interactive: interactive({ outcome: "active", open: false }).impl });

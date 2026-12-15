@@ -65,6 +65,14 @@ export function isInteractive(input: { stdinTTY: boolean; stdoutTTY: boolean; js
   return input.stdinTTY && input.stdoutTTY && !input.json && !input.noWait && !inCi;
 }
 
+/**
+ * Only a conservative URL is ever handed to an opener (on Windows it goes through `cmd /c start`, where & ^ | < > " are
+ * command syntax). Anything else is still printed, never opened.
+ */
+export function openableUrl(url: string): boolean {
+  return /^https:\/\/[A-Za-z0-9\-._~:\/?#[\]@!$'()*+,;=%]+$/.test(url) && !/%(?![0-9A-Fa-f]{2})/.test(url);
+}
+
 export function intervalFromFlags(flags: { annual?: unknown; monthly?: unknown }): CheckoutInterval | undefined {
   if (flags.annual === true && flags.monthly === true) throw new UsageError("Use either --annual or --monthly, not both.");
   return flags.annual === true ? "annual" : flags.monthly === true ? "monthly" : undefined;
@@ -90,7 +98,7 @@ export async function runUpgrade(input: {
   if (!live) return { data, human: formatCheckout(data, { hint: true }), exitCode: 0 };
 
   live.print(formatCheckout(data));
-  try { live.open?.(url); } catch { /* the link is already printed */ }
+  try { if (openableUrl(url)) live.open?.(url); } catch { /* the link is already printed */ }
   live.print("Waiting for payment. Ctrl-C to stop.");
   let bought: "month" | "year" | null = null;
   const poll = async () => {
