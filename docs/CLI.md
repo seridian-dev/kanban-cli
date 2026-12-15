@@ -176,20 +176,20 @@ Exit codes for `kanban agents`: `1` when you are not signed in (run `kanban logi
 
 ### Upgrade
 
-`kanban upgrade` is for the workspace owner. It creates a Polar checkout, then prints the price and the link; the card is entered on Polar's page, never in the terminal. Monthly is the default, `--annual` buys yearly, and the output names the other option.
+`kanban upgrade` is for the workspace owner. It creates a Stripe checkout, then prints the price and the link; the card is entered on Stripe's page, never in the terminal. Monthly is the default, `--annual` buys yearly, and the output names the other option.
 
 ```
 $ kanban upgrade --workspace acme
 Seridian Kanban Pro, monthly, $5/month.
-https://buy.polar.sh/polar_c_...
+https://checkout.stripe.com/c/pay/cs_...
 Annual is $48/year: kanban upgrade --annual
-Pay on Polar, then run kanban billing to check.
+Pay on Stripe, then run kanban billing to check.
 ```
 
 - Only the owner gets a link. Admins and members read "Ask the workspace owner to upgrade" and nothing is created. A Pro or complimentary workspace is told so and nothing is created. A workspace you are not in is "not found".
 - In a terminal (not `--json`, not `--no-wait`, not `CI`) the command opens the link the way `kanban login` opens the browser (only with a local display; never over SSH), prints `Waiting for payment. Ctrl-C to stop.`, checks the plan every few seconds (read only, never a second checkout) for up to five minutes, and ends with `Seridian Kanban Pro is active. Monthly, $5/month.` or `Not completed yet. Run kanban billing to check.`
-- `--json` prints one object and never opens or waits: `workspace`, `plan`, `interval` (`monthly` or `annual`), `price`, `checkout_url`, `expires_at` (when Polar gives one), `can_purchase`, `message_for_user`. `checkout_url` is `null` unless `can_purchase`.
-- The link is checked to be https on polar.sh before it is shown. Creating checkouts is limited per workspace (six per ten minutes, shared with the web and MCP).
+- `--json` prints one object and never opens or waits: `workspace`, `plan`, `interval` (`monthly` or `annual`), `price`, `checkout_url`, `expires_at` (when Stripe gives one), `can_purchase`, `message_for_user`. `checkout_url` is `null` unless `can_purchase`.
+- The link is checked to be https on checkout.stripe.com before it is shown. Creating checkouts is limited per workspace (six per ten minutes, shared with the web and MCP).
 - Agents: give the link to the person; never open it or pay yourself. The MCP tool is `kanban_checkout`.
 
 A command refused by a plan limit still exits `1` (the CLI has no per-reason exit codes; the MCP contract also documents `plan_limit` as `1`). Human mode writes the error plus one hint line to stderr: `kanban upgrade` (and the link) for the owner, "Ask the workspace owner to upgrade" otherwise. With `--json` stderr is one object with no prose, and `code` is the string `plan_limit` (the numeric exit code moves to `exit_code`):

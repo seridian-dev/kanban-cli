@@ -17,10 +17,10 @@ type Row = {
   polls?: Array<{ source: Row["source"]; interval?: "month" | "year" | null }>;
   checkoutError?: unknown;
 };
-const polarUrl = "https://buy.polar.sh/polar_c_abc123";
+const checkoutUrl = "https://checkout.stripe.com/c/pay/cs_test_abc123";
 const site = "https://kanban.seridian.dev";
 
-/** Fake Convex client: records every call; never talks to Polar or a backend. */
+/** Fake Convex client: records every call; never talks to Stripe or a backend. */
 function fake(row: Row) {
   const calls: Array<{ kind: "query" | "action"; name: string; args: any }> = [];
   let reads = 0;
@@ -41,7 +41,7 @@ function fake(row: Row) {
       calls.push({ kind: "action", name, args });
       if (name !== "billing:createCheckout") throw new Error(`unexpected action ${name}`);
       if (row.checkoutError) throw row.checkoutError;
-      return row.checkout ?? { url: polarUrl };
+      return row.checkout ?? { url: checkoutUrl };
     },
   };
   return { client, calls, actions: () => calls.filter((c) => c.kind === "action") };
@@ -65,7 +65,7 @@ describe("kanban upgrade: owner, not interactive", () => {
     const f = fake({ role: "owner", source: "free" });
     const result = await runUpgrade({ ...base, client: f.client });
     assert.deepEqual(f.actions(), [{ kind: "action", name: "billing:createCheckout", args: { organizationId: "org1", interval: "month", channel: "shell" } }]);
-    assert.equal(result.human, `Seridian Kanban Pro, monthly, $5/month.\n${polarUrl}\nAnnual is $48/year: kanban upgrade --annual\nPay on Polar, then run kanban billing to check.`);
+    assert.equal(result.human, `Seridian Kanban Pro, monthly, $5/month.\n${checkoutUrl}\nAnnual is $48/year: kanban upgrade --annual\nPay on Stripe, then run kanban billing to check.`);
     assert.equal(result.exitCode, 0);
   });
   it("--annual buys the annual plan; a trial owner can subscribe", async () => {
@@ -77,17 +77,17 @@ describe("kanban upgrade: owner, not interactive", () => {
     assert.equal(trial.data.plan, "pro");
   });
   it("json: the documented keys, no prose, never opens or waits", async () => {
-    const f = fake({ role: "owner", source: "free", checkout: { url: polarUrl, expiresAt: "2026-12-16T10:00:00.000Z" } });
+    const f = fake({ role: "owner", source: "free", checkout: { url: checkoutUrl, expiresAt: "2026-12-16T10:00:00.000Z" } });
     const i = interactive();
     const result = await runUpgrade({ ...base, json: true, client: f.client, interactive: i.impl });
     assert.deepEqual(result.data, {
-      workspace: "acme", plan: "free", interval: "monthly", price: "$5/month", checkout_url: polarUrl, expires_at: "2026-12-16T10:00:00.000Z",
-      can_purchase: true, message_for_user: `Seridian Kanban Pro, monthly, $5/month. Pay on Polar: ${polarUrl}`,
+      workspace: "acme", plan: "free", interval: "monthly", price: "$5/month", checkout_url: checkoutUrl, expires_at: "2026-12-16T10:00:00.000Z",
+      can_purchase: true, message_for_user: `Seridian Kanban Pro, monthly, $5/month. Pay on Stripe: ${checkoutUrl}`,
     });
     assert.deepEqual([i.lines, i.opened, i.waited()], [[], [], 0]);
   });
-  it("the price Polar returned is preferred", async () => {
-    const f = fake({ role: "owner", source: "free", checkout: { url: polarUrl, amountCents: 450, currency: "usd" } });
+  it("the price Stripe returned is preferred", async () => {
+    const f = fake({ role: "owner", source: "free", checkout: { url: checkoutUrl, amountCents: 450, currency: "usd" } });
     assert.equal((await runUpgrade({ ...base, client: f.client })).data.price, "$4.50/month");
   });
 });
@@ -102,7 +102,7 @@ describe("kanban upgrade: who may buy", () => {
       assert.equal(result.human, "Ask the workspace owner to upgrade to Seridian Kanban Pro ($5/month or $48/year).");
       assert.equal(result.data.can_purchase, false);
       assert.equal(result.data.checkout_url, null);
-      assert.doesNotMatch(JSON.stringify(result), /polar/);
+      assert.doesNotMatch(JSON.stringify(result), /stripe|polar/i);
       assert.deepEqual([i.opened, i.waited()], [[], 0]);
     }
     const f = fake({ role: "member", source: "trial" });
@@ -128,8 +128,8 @@ describe("kanban upgrade: who may buy", () => {
 });
 
 describe("kanban upgrade: safety of the link", () => {
-  it("a url that is not https on polar.sh fails closed: nothing printed, opened or polled", async () => {
-    for (const url of ["http://buy.polar.sh/x", "https://evil.example/polar.sh", "https://polar.sh.evil.example/x", "javascript:alert(1)", 5, undefined]) {
+  it("a url that is not https on checkout.stripe.com fails closed: nothing printed, opened or polled", async () => {
+    for (const url of ["http://checkout.stripe.com/x", "https://evil.example/checkout.stripe.com", "https://checkout.stripe.com.evil.example/x", "https://buy.polar.sh/polar_c_x", "https://billing.stripe.com/p/x", "https://stripe.com/x", "javascript:alert(1)", 5, undefined]) {
       const i = interactive();
       await assert.rejects(runUpgrade({ ...base, client: fake({ role: "owner", source: "free", checkout: { url } }).client, interactive: i.impl }), { code: 1, message: /checkout link/i });
       assert.deepEqual([i.lines, i.opened, i.waited()], [[], [], 0], String(url));
@@ -148,26 +148,26 @@ describe("kanban upgrade: interactive", () => {
     const f = fake({ role: "owner", source: "free", polls: [{ source: "free" }, { source: "subscription", interval: "year" }] });
     const i = interactive({ outcome: "active" });
     const result = await runUpgrade({ ...base, interval: "annual", client: f.client, interactive: i.impl });
-    assert.deepEqual(i.lines, [`Seridian Kanban Pro, annual, $48/year.\n${polarUrl}\nMonthly is $5/month: kanban upgrade --monthly`, "Waiting for payment. Ctrl-C to stop."]);
-    assert.deepEqual(i.opened, [polarUrl]);
+    assert.deepEqual(i.lines, [`Seridian Kanban Pro, annual, $48/year.\n${checkoutUrl}\nMonthly is $5/month: kanban upgrade --monthly`, "Waiting for payment. Ctrl-C to stop."]);
+    assert.deepEqual(i.opened, [checkoutUrl]);
     assert.equal(result.human, "Seridian Kanban Pro is active. Annual, $48/year.");
     assert.equal(f.actions().length, 1);
     assert.ok(f.calls.slice(f.calls.findIndex((c) => c.kind === "action") + 1).every((c) => c.name === "billing:getWorkspaceBilling"));
   });
   it("a link with shell metacharacters is printed but never handed to the opener", async () => {
-    for (const url of ["https://buy.polar.sh/x?a=1&b=2", "https://buy.polar.sh/x^y", "https://buy.polar.sh/x|y", "https://buy.polar.sh/x%zz", "https://buy.polar.sh/x%"]) {
+    for (const url of ["https://checkout.stripe.com/x?a=1&b=2", "https://checkout.stripe.com/x^y", "https://checkout.stripe.com/x|y", "https://checkout.stripe.com/x%zz", "https://checkout.stripe.com/x%"]) {
       const i = interactive({ outcome: "timeout" });
       await runUpgrade({ ...base, client: fake({ role: "owner", source: "free", checkout: { url } }).client, interactive: i.impl });
       assert.deepEqual(i.opened, [], url);
-      assert.match(i.lines.join("\n"), /polar\.sh/);
+      assert.match(i.lines.join("\n"), /stripe\.com/);
     }
     const ok = interactive({ outcome: "timeout" });
-    await runUpgrade({ ...base, client: fake({ role: "owner", source: "free", checkout: { url: "https://buy.polar.sh/polar_c_a%2Fb-1" } }).client, interactive: ok.impl });
+    await runUpgrade({ ...base, client: fake({ role: "owner", source: "free", checkout: { url: "https://checkout.stripe.com/c/pay/cs_a%2Fb-1" } }).client, interactive: ok.impl });
     assert.equal(ok.opened.length, 1);
   });
   it("openableUrl is a conservative allow-list", () => {
-    assert.equal(openableUrl("https://buy.polar.sh/polar_c_abc-1?x=1"), true);
-    for (const bad of ["https://a.polar.sh/x&y", "https://a.polar.sh/x^", "https://a.polar.sh/x|", "https://a.polar.sh/<", "https://a.polar.sh/\"", "https://a.polar.sh/x%zz", "https://a.polar.sh/x y", "https://a.polar.sh/x\n", "https://a.polar.sh/x`", "https://a.polar.sh/x\\y", "http://a.polar.sh/x"]) assert.equal(openableUrl(bad), false, JSON.stringify(bad));
+    assert.equal(openableUrl("https://checkout.stripe.com/c/pay/cs_abc-1?x=1"), true);
+    for (const bad of ["https://checkout.stripe.com/x&y", "https://checkout.stripe.com/x^", "https://checkout.stripe.com/x|", "https://checkout.stripe.com/<", "https://checkout.stripe.com/\"", "https://checkout.stripe.com/x%zz", "https://checkout.stripe.com/x y", "https://checkout.stripe.com/x\n", "https://checkout.stripe.com/x`", "https://checkout.stripe.com/x\\y", "http://a.polar.sh/x"]) assert.equal(openableUrl(bad), false, JSON.stringify(bad));
   });
   it("without an open helper the link is only printed; an open that throws never fails the command", async () => {
     const quiet = await runUpgrade({ ...base, client: fake({ role: "owner", source: "free", polls: [{ source: "subscription", interval: "month" }] }).client, interactive: interactive({ outcome: "active", open: false }).impl });
@@ -255,7 +255,7 @@ describe("kanban upgrade through main", () => {
   }
   it("--json prints one object; --annual maps to the yearly checkout", async () => {
     const { out, actions } = await run(["upgrade", "--workspace", "acme", "--annual", "--json"], { role: "owner", source: "free" });
-    assert.equal(JSON.parse(out).checkout_url, polarUrl);
+    assert.equal(JSON.parse(out).checkout_url, checkoutUrl);
     assert.equal(actions[0].args.interval, "year");
   });
   it("a member through main is told to ask the owner and nothing is created", async () => {

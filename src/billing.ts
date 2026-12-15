@@ -1,6 +1,6 @@
 /**
  * `kanban billing`: the workspace's plan and, for a Free or trial workspace, how to upgrade (`kanban upgrade`).
- * Also looks up the one-line hint appended to a plan-limit failure. Reads only; payment happens on Polar's page.
+ * Also looks up the one-line hint appended to a plan-limit failure. Reads only; payment happens on Stripe's page.
  */
 import { api } from "./api.js";
 import { billingInfo, billingSourceOf, formatBilling, planLimitDataOf, planLimitFailure, siteOriginOf, type BillingInfo, type PlanLimitFields, type Utm } from "./upgrade.js";
