@@ -8,6 +8,8 @@ AGENTS kanban agents list|create|revoke --workspace acme  (needs kanban login; c
 PLAN   A refusal with error_code "plan_limit" (--json) means the workspace is on Free. Tell the person what was blocked and give
        upgrade_url (omitted when can_purchase is false: say to ask the workspace owner). Do not retry or work around it.
        Never try to buy or upgrade yourself; the link is for the person. kanban billing --json shows plan, prices and the link.
+       For an owner, kanban upgrade --json (or the kanban_checkout MCP tool) returns a checkout link: give the link to the person,
+       never open it or pay yourself, and run it once. Not the owner: it returns no link, say to ask the workspace owner.
        KANBAN_NO_UPSELL=1 drops the one-line hint on stderr; the plan_limit error itself stays.
 
 FIRST RUN  kanban login → kanban auth whoami → kanban projects list → kanban link --project KEY
@@ -61,8 +63,9 @@ GET STARTED
   kanban hooks set-item WEB-12              set this repository's active work item
   kanban hooks doctor                       inspect hook and active-item setup
   kanban config                             show saved site, user, and default project
-  kanban billing [--workspace acme]                plan, prices and upgrade link (alias: upgrade); members are told to ask the owner
-        a plan-limit failure adds one hint line on stderr; KANBAN_NO_UPSELL=1 removes it. The CLI never opens a browser.
+  kanban billing [--workspace acme]                plan, prices and upgrade link; members are told to ask the owner
+  kanban upgrade [--annual|--monthly] [--json] [--no-wait]   owner only: Pro checkout link (monthly by default); waits for payment in a terminal
+        a plan-limit failure adds one hint line on stderr; KANBAN_NO_UPSELL=1 removes it.
   kanban mcp [--client claude|codex|chatgpt|grok]  remote MCP URL and setup per AI client (never prints a credential)
   kanban agents list --workspace acme              agent credentials in a workspace (needs kanban login)
   kanban agents create --workspace acme --name N --client claude_code [--scopes read,write --days 30 --projects WEB,KAN]

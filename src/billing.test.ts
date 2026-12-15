@@ -36,7 +36,7 @@ const limitError = Object.assign(new Error("limit"), { data: { code: "PLAN_LIMIT
 describe("kanban billing", () => {
   it("free owner: prints the plan, prices and the billing page link", async () => {
     const result = await runBilling({ client: fake({ role: "owner", source: "free" }).client, slug: "acme", site });
-    assert.equal(result.human, ["Workspace acme", `Free plan. Upgrade to Seridian Kanban Pro ($5/month or $48/year): ${URL_}`, "Projects 2/5, members 3/3, repos 0/1, open items 12/1000"].join("\n"));
+    assert.equal(result.human, ["Workspace acme", `Free plan. Upgrade to Seridian Kanban Pro ($5/month or $48/year): ${URL_}`, "Run kanban upgrade to buy it here.", "Projects 2/5, members 3/3, repos 0/1, open items 12/1000"].join("\n"));
     assert.equal(result.data.plan, "free");
     assert.equal(result.data.can_purchase, true);
     assert.equal(result.data.upgrade_url, URL_);
@@ -53,7 +53,7 @@ describe("kanban billing", () => {
   });
   it("trial: days left", async () => {
     const result = await runBilling({ client: fake({ role: "owner", source: "trial", days: 9 }).client, slug: "acme", site });
-    assert.equal(result.human, `Workspace acme\nSeridian Kanban Pro trial, 9 days left. Subscribe ($5/month or $48/year): ${URL_}`);
+    assert.equal(result.human, `Workspace acme\nSeridian Kanban Pro trial, 9 days left. Subscribe ($5/month or $48/year): ${URL_}\nRun kanban upgrade to buy it here.`);
     assert.equal(result.data.plan, "pro");
     assert.equal(result.data.trial_days_left, 9);
   });
@@ -94,7 +94,8 @@ describe("plan limit hint", () => {
     assert.equal(failure?.fields.limit, "members");
     assert.equal(failure?.fields.can_purchase, true);
     assert.equal(failure?.fields.upgrade_url, LIMIT_URL);
-    assert.equal(failure?.hint, `Upgrade to Seridian Kanban Pro: ${LIMIT_URL}`);
+    assert.equal(failure?.hint, `Upgrade to Seridian Kanban Pro: kanban upgrade (or ${LIMIT_URL})`);
+    assert.deepEqual(failure?.fields.next_action, { cli: "kanban upgrade", mcp_tool: "kanban_checkout" });
   });
   it("member on Free: ask the owner, no upgrade_url", async () => {
     const failure = await planLimitFailureFor(fake({ role: "member", source: "free" }).client, "acme", site, limitError);
@@ -128,6 +129,10 @@ describe("help text", () => {
     assert.match(AGENT_HELP, /never (?:try to )?(?:buy|purchase)/i);
     assert.doesNotMatch(AGENT_HELP, /\p{Extended_Pictographic}/u);
     assert.match(FULL_HELP + AGENT_HELP, /KANBAN_NO_UPSELL=1/);
+    assert.match(FULL_HELP, /kanban upgrade \[--annual\|--monthly\] \[--json\] \[--no-wait\]/);
+    assert.match(AGENT_HELP, /kanban upgrade/);
+    assert.match(AGENT_HELP, /give the link[^.\n]*person/i);
+    assert.match(AGENT_HELP, /never open it or pay/i);
   });
 });
 
@@ -156,11 +161,10 @@ describe("kanban billing through the CLI", () => {
     return { query: async (ref: unknown, args: any): Promise<unknown> => (getFunctionName(ref as never) === "preferences:getCliDefaults" ? { workspaceSlug: null, projectKey: null } : base.query(ref, args)) };
   };
 
-  it("billing --json prints the stable object; upgrade is an alias", async () => {
+  it("billing --json prints the stable object", async () => {
     const json = JSON.parse(await run(["billing", "--workspace", "acme", "--json"], withDefaults({ role: "owner", source: "free" })));
-    assert.deepEqual(Object.keys(json), ["workspace", "plan", "source", "trial_days_left", "can_purchase", "prices", "upgrade_url", "limits", "usage", "message_for_user"]);
+    assert.deepEqual(Object.keys(json), ["workspace", "plan", "source", "trial_days_left", "can_purchase", "prices", "upgrade_url", "next_action", "limits", "usage", "message_for_user"]);
     assert.equal(json.upgrade_url, URL_);
-    assert.match(await run(["upgrade", "--workspace", "acme"], withDefaults({ role: "member", source: "free" })), /Ask the workspace owner to upgrade/);
   });
   it("without a workspace it is a usage error", async () => {
     await assert.rejects(run(["billing"], withDefaults({ role: "owner", source: "free" })), { code: 2 });

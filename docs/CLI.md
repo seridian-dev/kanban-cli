@@ -161,7 +161,7 @@ Exit codes for `kanban agents`: `1` when you are not signed in (run `kanban logi
 
 ## Plans and limits
 
-`kanban billing` is read-only and never buys anything; purchase happens in the browser, by the workspace owner. The link is `<site origin>/w/<slug>/settings/billing` plus the attribution query described below, built from the CLI's site (default `https://kanban.seridian.dev`, or the website set with `KANBAN_URL`; https or loopback http only) and the workspace slug the server returned.
+`kanban billing` is read-only and never buys anything. For an owner it points at `kanban upgrade`. The link is `<site origin>/w/<slug>/settings/billing` plus the attribution query described below, built from the CLI's site (default `https://kanban.seridian.dev`, or the website set with `KANBAN_URL`; https or loopback http only) and the workspace slug the server returned.
 
 ```json
 { "workspace": "acme", "plan": "free", "source": "free", "trial_days_left": null, "can_purchase": true,
@@ -174,12 +174,31 @@ Exit codes for `kanban agents`: `1` when you are not signed in (run `kanban logi
 
 `source` is `free`, `trial`, `pro` or `complimentary`. `can_purchase` is true only for the workspace owner on Free or trial; otherwise `upgrade_url` is `null`. Pro and complimentary workspaces carry no prices and no link. `limits` and `usage` appear for Free only.
 
-A command refused by a plan limit still exits `1` (the CLI has no per-reason exit codes; the MCP contract also documents `plan_limit` as `1`). Human mode writes the error plus one hint line to stderr: the link for the owner, "Ask the workspace owner to upgrade" otherwise. With `--json` stderr is one object with no prose, and `code` is the string `plan_limit` (the numeric exit code moves to `exit_code`):
+### Upgrade
+
+`kanban upgrade` is for the workspace owner. It creates a Polar checkout, then prints the price and the link; the card is entered on Polar's page, never in the terminal. Monthly is the default, `--annual` buys yearly, and the output names the other option.
+
+```
+$ kanban upgrade --workspace acme
+Seridian Kanban Pro, monthly, $5/month.
+https://buy.polar.sh/polar_c_...
+Annual is $48/year: kanban upgrade --annual
+Pay on Polar, then run kanban billing to check.
+```
+
+- Only the owner gets a link. Admins and members read "Ask the workspace owner to upgrade" and nothing is created. A Pro or complimentary workspace is told so and nothing is created. A workspace you are not in is "not found".
+- In a terminal (not `--json`, not `--no-wait`, not `CI`) the command opens the link the way `kanban login` opens the browser (only with a local display; never over SSH), prints `Waiting for payment. Ctrl-C to stop.`, checks the plan every few seconds (read only, never a second checkout) for up to five minutes, and ends with `Seridian Kanban Pro is active. Monthly, $5/month.` or `Not completed yet. Run kanban billing to check.`
+- `--json` prints one object and never opens or waits: `workspace`, `plan`, `interval` (`monthly` or `annual`), `price`, `checkout_url`, `expires_at` (when Polar gives one), `can_purchase`, `message_for_user`. `checkout_url` is `null` unless `can_purchase`.
+- The link is checked to be https on polar.sh before it is shown. Creating checkouts is limited per workspace (six per ten minutes, shared with the web and MCP).
+- Agents: give the link to the person; never open it or pay yourself. The MCP tool is `kanban_checkout`.
+
+A command refused by a plan limit still exits `1` (the CLI has no per-reason exit codes; the MCP contract also documents `plan_limit` as `1`). Human mode writes the error plus one hint line to stderr: `kanban upgrade` (and the link) for the owner, "Ask the workspace owner to upgrade" otherwise. With `--json` stderr is one object with no prose, and `code` is the string `plan_limit` (the numeric exit code moves to `exit_code`):
 
 ```json
 { "error": "Free plan limit reached: 3 members (3 in use).", "code": "plan_limit", "limit": "members", "current": 3, "max": 3,
   "plan": "free", "retryable": false, "required_role": "owner", "can_purchase": true,
   "upgrade_url": "https://kanban.seridian.dev/w/acme/settings/billing?utm_source=cli&utm_medium=plan_limit&utm_campaign=members&channel=shell",
+  "next_action": { "cli": "kanban upgrade", "mcp_tool": "kanban_checkout" },
   "prices": { "monthly": "$5/month", "annual": "$48/year" },
   "message_for_user": "Free plan limit reached: 3 members (3 in use). Upgrade to Seridian Kanban Pro ($5/month or $48/year): https://kanban.seridian.dev/w/acme/settings/billing?utm_source=cli&utm_medium=plan_limit&utm_campaign=members&channel=shell",
   "exit_code": 1 }
@@ -187,7 +206,7 @@ A command refused by a plan limit still exits `1` (the CLI has no per-reason exi
 
 `upgrade_url` is omitted when `can_purchase` is false (admins and members): `message_for_user` then says to ask the workspace owner. If the plan could not be looked up, `plan` is `null` and the message points at `kanban billing`. Pro and complimentary workspaces get the error and no upgrade fields. The MCP `plan_limit` tool error carries the same fields, as a normal tool result with `isError: true`.
 
-Set `KANBAN_NO_UPSELL=1` to drop the hint line; the error itself stays. Links carry only `utm_source=cli`, `utm_medium` (`billing` or `plan_limit`), `utm_campaign` (the limit) and `channel` (`shell` or `mcp`). The CLI never opens a browser. Successful commands never print any of this. Agents: tell the person what was blocked and relay `message_for_user`; do not retry, work around the limit or try to purchase.
+Set `KANBAN_NO_UPSELL=1` to drop the hint line; the error itself stays. Links carry only `utm_source=cli`, `utm_medium` (`billing` or `plan_limit`), `utm_campaign` (the limit) and `channel` (`shell` or `mcp`). `kanban billing` never opens a browser. Successful commands never print any of this. Agents: tell the person what was blocked and relay `message_for_user`; do not retry, work around the limit or try to purchase.
 
 ## Agent safety
 

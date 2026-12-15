@@ -75,6 +75,7 @@ function writeFailureMessage(name: string): string {
 export function wrapClient(client: CliConvexClient): CliConvexClient {
   return {
     query: (ref, args) => client.query(ref, args),
+    ...(client.action ? { action: (ref: unknown, args: unknown) => client.action!(ref, args) } : {}),
     async mutation(ref, args) {
       try {
         return await client.mutation(ref, args);

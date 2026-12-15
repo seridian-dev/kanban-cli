@@ -11,7 +11,7 @@ import { AGENT_HELP, FULL_HELP } from "./help.js";
 import { CommandError, runAgents } from "./agents.js";
 import { mcpCommand } from "./mcp.js";
 import { DEFAULT_KANBAN_URL, resolveBackendUrl } from "./backend.js";
-import { browserLogin, clearToken, codeLogin, finishCodeLogin, openBrowser, readAuth, selectLoginMode } from "./auth.js";
+import { browserLogin, clearToken, codeLogin, finishCodeLogin, hasLocalDisplay, openBrowser, readAuth, selectLoginMode } from "./auth.js";
 import { detectGithubRepo, gitRoot, linkedContext, readConfig, writeConfig } from "./config.js";
 import { formatChangelog, withGeneratedChangelog } from "./changelog.js";
 import { runGit } from "./git.js";
@@ -28,6 +28,7 @@ import { resolve } from "node:path";
 import { classifyError, compactItems, describeDryRun, dryRunPayload, flagFields, formatTable, formatTree, parseArgs, parseKey, parseProjectUpdate, pickSprint, readAll, splitList, UsageError, type Parsed, type WouldChange } from "./lib.js";
 import { findCommand, schemaDocument } from "./schema.js";
 import { planLimitFailureFor, runBilling } from "./billing.js";
+import { intervalFromFlags, isInteractive, runUpgrade, terminalInteractive, type Interactive } from "./upgrade-command.js";
 import { planLimitCliOutput } from "./upgrade.js";
 import { readRetriesFromEnv, wrapClient } from "./retry.js";
 import { createHttpFetch, type HttpPolicy, TransportError } from "./http.js";
@@ -62,6 +63,8 @@ export interface CliDeps {
   sleep?: (ms: number) => Promise<void>;
   /** Test seam: replaces the transport under the HTTP helper, so no network is used. */
   fetch?: typeof fetch;
+  /** Test seam: replaces the terminal behaviour of `kanban upgrade` (printing, opening the link, waiting). */
+  upgradeInteractive?: Interactive;
 }
 
 export async function main(argv: string[], deps: CliDeps = {}) {
@@ -415,9 +418,15 @@ async function runMain(argv: string[], deps: CliDeps) {
       }
       break;
     }
-    case "billing":
-    case "upgrade": {
+    case "billing": {
       const result = await runBilling({ client, slug: await workspaceSlug(), site: localSite });
+      return out(result.data, result.human);
+    }
+    case "upgrade": {
+      // A terminal with a local display opens the checkout link the way `kanban login` opens the browser; --no-wait, --json, CI and pipes only print it.
+      const live = deps.upgradeInteractive ?? (isInteractive({ stdinTTY: process.stdin.isTTY === true, stdoutTTY: process.stdout.isTTY === true, json, noWait: flags["no-wait"] === true, env: process.env })
+        ? terminalInteractive(hasLocalDisplay(process.env, process.platform) ? openBrowser : undefined) : undefined);
+      const result = await runUpgrade({ client: client as never, slug: await workspaceSlug(), site: localSite, interval: intervalFromFlags(flags), json, interactive: live });
       return out(result.data, result.human);
     }
     case "agents": {
