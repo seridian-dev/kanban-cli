@@ -98,7 +98,9 @@ export async function runUpgrade(input: {
   if (!live) return { data, human: formatCheckout(data, { hint: true }), exitCode: 0 };
 
   live.print(formatCheckout(data));
-  try { if (openableUrl(url)) live.open?.(url); } catch { /* the link is already printed */ }
+  // Check the server's raw string too: newer Node percent-encodes characters like ^ while parsing, which would hide them.
+  const raw = typeof started?.url === "string" ? started.url : "";
+  try { if (openableUrl(raw) && openableUrl(url)) live.open?.(url); } catch { /* the link is already printed */ }
   live.print("Waiting for payment. Ctrl-C to stop.");
   let bought: "month" | "year" | null = null;
   const poll = async () => {
