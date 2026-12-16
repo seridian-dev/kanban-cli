@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.1
+
+- Fix: on Node 24 the URL parser percent-encodes characters such as `^`, so the check that keeps shell metacharacters away from the browser opener now also looks at the link exactly as the server sent it. 0.4.0's publish was stopped by this test and never reached npm.
+
 ## 0.4.0
 
 Needs Seridian Kanban 0.3.0 or later (billing on Stripe). Older CLIs refuse Stripe checkout links.
