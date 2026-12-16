@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
+
+Needs Seridian Kanban 0.3.0 or later (billing on Stripe). Older CLIs refuse Stripe checkout links.
 
 - Billing moved from Polar to Stripe. `kanban upgrade` and `kanban billing` print the same output; only the checkout link host changes (now `checkout.stripe.com`, the only host the CLI will open) and the hint reads "Pay on Stripe".
 
